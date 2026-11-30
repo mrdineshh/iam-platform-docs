@@ -1,10 +1,11 @@
 "use client";
 
 import { BrandHeader } from "../BrandHeader";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
 import { useFormStatus } from "react-dom";
 import QRCode from "qrcode";
-import { precheckAction } from "../login/actions";
+import { earlyIpCheckAction, precheckAction } from "../login/actions";
+import { enterAction } from "@/lib/loginSteps";
 import { samlLoginAction } from "./actions";
 import { initialSamlLoginFormState } from "./types";
 import { SamlAutoPostForm } from "./SamlAutoPostForm";
@@ -38,6 +39,7 @@ export function SamlLoginForm({ samlRequestId, tenantOverride, tenantName, logoU
   const [password, setPassword] = useState("");
   const [stepError, setStepError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [emailChecking, setEmailChecking] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -58,6 +60,46 @@ export function SamlLoginForm({ samlRequestId, tenantOverride, tenantName, logoU
         relayState={formState.autoPost.relayState}
       />
     );
+  }
+
+  // Enter in the username or password box would submit the REAL sign-in half filled in; make it do what Next does instead
+  // (same rule as the normal sign-in form, see lib/loginSteps.ts).
+  function onSubmitCapture(event: FormEvent<HTMLFormElement>) {
+    const onEnter = enterAction(step);
+    if (onEnter === "advance-username") {
+      event.preventDefault();
+      void goToPassword();
+    } else if (onEnter === "advance-password") {
+      event.preventDefault();
+      if (!checking) void handlePasswordNext();
+    }
+  }
+
+  /**
+   * Next on the email screen: the location and network rules are checked first, so a person signing in from an address the
+   * organization does not allow is told so right away instead of after the password (same check as the normal sign-in form).
+   * Any failure of this early check just moves on to the password screen; the full check after the password is unchanged.
+   */
+  async function goToPassword() {
+    if (emailChecking) return;
+    if (!email.trim()) {
+      setStepError("Enter your username.");
+      return;
+    }
+    setStepError(null);
+    setEmailChecking(true);
+    try {
+      const ip = await earlyIpCheckAction(tenantOverride, email.trim());
+      if (ip.notice) {
+        setStepError(ip.notice);
+        return;
+      }
+      setStep("password");
+    } catch {
+      setStep("password");
+    } finally {
+      setEmailChecking(false);
+    }
   }
 
   async function handlePasswordNext() {
@@ -93,7 +135,7 @@ export function SamlLoginForm({ samlRequestId, tenantOverride, tenantName, logoU
   return (
     <>
       <BrandHeader tenantName={tenantName} logoUrl={logoUrl} />
-      <form ref={formRef} action={formAction} className="login-form">
+      <form ref={formRef} action={formAction} onSubmitCapture={onSubmitCapture} className="login-form">
         <h1>{headline || `Sign in to ${tenantName}`}</h1>
         <ol className="login-steps" aria-hidden="true">
           <li className={stepIndex >= 0 ? "login-steps__item login-steps__item--done" : "login-steps__item"} />
@@ -124,18 +166,8 @@ export function SamlLoginForm({ samlRequestId, tenantOverride, tenantName, logoU
               />
             </label>
             <div className="login-form__buttons">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!email.trim()) {
-                    setStepError("Enter your username.");
-                    return;
-                  }
-                  setStepError(null);
-                  setStep("password");
-                }}
-              >
-                Next
+              <button type="button" onClick={() => void goToPassword()} disabled={emailChecking}>
+                {emailChecking ? "Checking…" : "Next"}
               </button>
             </div>
           </>

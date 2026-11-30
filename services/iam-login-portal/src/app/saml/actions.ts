@@ -99,6 +99,14 @@ export async function samlLoginAction(_prevState: SamlLoginFormState, formData: 
       return { error: ACCESS_DENIAL_MESSAGES[accessDenialReason(err)], errorCode: "APP_ACCESS_DENIED" };
     }
     console.error("[samlLoginAction] saml/complete failed", err);
+    // The request Google started is kept for 10 minutes and works once. A person who spends longer than that (first-time
+    // authenticator setup, for example) or retries on the same page can never finish it: they must start again from the app.
+    if (err instanceof UpstreamError && err.status === 401) {
+      return {
+        error:
+          "Your sign-in request from the app has expired or was already used. Please go back to the app (for example mail.google.com) and start signing in again.",
+      };
+    }
     // Never fail open: the session exists at this point, but if we can't
     // mint a signed assertion the caller must not be silently treated as
     // signed in to the third-party app.

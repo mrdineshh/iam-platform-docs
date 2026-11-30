@@ -65,6 +65,10 @@ export function ResetPasswordDialog({
       setError("The password must be at least 8 characters.");
       return;
     }
+    if (!reason.trim()) {
+      setError("Enter a reason. It is required and kept in the audit log.");
+      return;
+    }
     setPending(true);
     try {
       const result = await resetUserPassword(session.tenantId, userId, password, reason.trim(), alsoGoogle, session.token);
@@ -170,7 +174,7 @@ export function ResetPasswordDialog({
               <button type="button" className="btn-secondary" onClick={() => onClose()}>
                 Cancel
               </button>
-              <button type="submit" disabled={pending || !password || !reason.trim()}>
+              <button type="submit" disabled={pending}>
                 <PendingLabel pending={pending} idle="Reset password" busy="Resetting…" />
               </button>
             </div>

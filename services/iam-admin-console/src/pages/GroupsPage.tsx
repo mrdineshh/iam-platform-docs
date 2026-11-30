@@ -121,6 +121,12 @@ export function GroupsPage() {
     }
   }
 
+  // Search box above the OU list: matches an OU's name, ignoring case.
+  const [ouQuery, setOuQuery] = useState("");
+  const visibleGroups = ouQuery.trim()
+    ? groups.filter((g) => g.name.toLowerCase().includes(ouQuery.trim().toLowerCase()))
+    : groups;
+
   const unassigned = users.filter((u) => !u.groupId);
   const unassignedTable = useTable(unassigned, {
     searchText: (u) => `${u.displayName} ${u.email}`,
@@ -151,19 +157,31 @@ export function GroupsPage() {
           description="Create an OU above, then tick the apps its members should be able to open."
         />
       ) : (
-        groups.map((g) => (
-          <GroupCard
-            key={g.id}
-            group={g}
-            users={users}
-            apps={apps}
-            tenantId={session.tenantId}
-            sessionToken={session.token}
-            onAssign={handleAssign}
-            onDelete={handleDeleteGroup}
-            onError={setError}
+        <>
+          <TableToolbar
+            query={ouQuery}
+            onQuery={setOuQuery}
+            placeholder="Search OUs by name"
+            summary={`${visibleGroups.length} of ${groups.length} OU${groups.length === 1 ? "" : "s"}`}
           />
-        ))
+          {visibleGroups.length === 0 ? (
+            <EmptyState title="No OU matches" description={`No OU has a name containing "${ouQuery.trim()}".`} />
+          ) : (
+            visibleGroups.map((g) => (
+              <GroupCard
+                key={g.id}
+                group={g}
+                users={users}
+                apps={apps}
+                tenantId={session.tenantId}
+                sessionToken={session.token}
+                onAssign={handleAssign}
+                onDelete={handleDeleteGroup}
+                onError={setError}
+              />
+            ))
+          )}
+        </>
       )}
 
       <div className="section-title">
