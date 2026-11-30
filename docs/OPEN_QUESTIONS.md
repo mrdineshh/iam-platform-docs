@@ -196,3 +196,7 @@ the BRD at the time; BRD Section 5.5 (FR-5.1..5.13) is the source of truth.
   is a different change.
 - **OQ-43 -- Rolling a service back needs the database undo script first.** Flyway will not start an older image on a database that holds a newer migration, and the
   currently running images (tagged `stable-before-multigroup-ip`) have no ignore setting. Each new migration therefore ships with a tested undo script (spec Section 7).
+- **OQ-44 -- The continuous-enforcement policy cache is keyed by user and country, not by IP.** A decision (allow or deny) is reused for 30 seconds for the
+  same user in the same country, so a user who moves to a different network in the same country can keep the earlier decision for up to 30 seconds. This was
+  already true for tenant and per-user IP lists; it now also applies to group lists. Adding the IP to the cache key would make a move take effect at once, at the
+  cost of more policy calls. Not changed in this build; confirm whether 30 seconds is acceptable.

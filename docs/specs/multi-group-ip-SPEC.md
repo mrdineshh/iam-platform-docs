@@ -1,6 +1,6 @@
 # Multi-group IP restriction -- SPEC
 
-Status: **spec only, nothing built** (written 2026-11-30). Raised by the GRT Jewellers meeting: 60 outlets, one group per outlet/branch,
+Status: **backend built and deployed with the switch off (2026-11-30); admin screens not built yet.** Written 2026-11-30. Raised by the GRT Jewellers meeting: 60 outlets, one group per outlet/branch,
 a person may work at several outlets and must be able to sign in from any of them. Regional (scoped) admins are **explicitly out of
 scope** for this build (owner's decision, 2026-11-30); see OQ-41.
 
@@ -47,7 +47,7 @@ IP ranges for a group keep using the existing OU-scope policy row (`allowedCidrs
 | Method and path | Purpose | Auth | Request / response | FR |
 |---|---|---|---|---|
 | `PATCH /api/v1/groups/{id}` (identity, via tenant-svc proxy `PATCH /api/v1/admin/groups/{id}?tenantId`) | Set a group's `kind` | tenant admin | `{kind, reason}` -> group | FR-4.x |
-| `PUT /api/v1/users/{id}/ip-groups` (identity; proxy `PUT /api/v1/admin/users/{id}/ip-groups?tenantId`) | Replace a user's set of IP-only groups | tenant admin | `{groupIds[], reason}` -> `{groupIds[]}` | FR-4.x |
+| `PATCH /api/v1/users/{id}/ip-groups` (identity, replaces the set; the shared HTTP client has no PUT; proxy `PUT /api/v1/admin/users/{id}/ip-groups?tenantId`) | Replace a user's set of IP-only groups | tenant admin | `{groupIds[], reason}` -> `{groupIds[]}` | FR-4.x |
 | `GET /api/v1/users/{id}/ip-groups` | Read the set | tenant admin | -> `{groupIds[]}` | |
 | `POST /api/v1/admin/groups/{id}/members/bulk?tenantId` (tenant-svc, calls identity) | Add many users by email to an IP-only group | tenant admin | `{emails[], reason}` -> `{added[], alreadyMember[], notFound[], rejected[{email, why}]}` | |
 | `PUT /api/v1/policies` (existing) | Set the group's allowed/blocked ranges. The console's "paste many ranges" splits lines and sends the existing list fields. No new endpoint. | tenant admin | unchanged | |
@@ -108,7 +108,7 @@ When true, for one sign-in with the user's primary OU `P` and IP-only groups `E1
 - A block in any of the user's groups refuses the sign-in, whatever the other groups allow.
 - With the tenant flag off, every existing test passes unchanged and behaviour is identical to the tagged version.
 - Pasting 60 outlets' ranges and 100 emails completes in one action each, with a clear per-line result.
-- With the flag on, a signed-in user who moves to a blocked network has their session ended on the next request (continuous enforcement).
+- With the flag on, a signed-in user who moves to a blocked network has their session ended by continuous enforcement. The policy decision is cached per user and country for 30 seconds (not per IP, as before), so it can take up to 30 seconds to take effect (OQ-44).
 - App access is unchanged: a user's apps still come only from their primary group.
 
 ## 9. Open questions / Tier-3 flags
