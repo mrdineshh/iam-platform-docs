@@ -450,6 +450,30 @@ class UserServiceTest {
     }
 
     @Test
+    fun `an administrator is never locked by wrong passwords or wrong codes`() {
+        val admin = userWith(attempts = 2).also { it.role = UserRole.ADMIN }
+        whenever(policyClient.securitySettings(tenantId)).thenReturn(settings(lockoutThreshold = 3, lockoutPermanent = true))
+        whenever(passwordService.matches("wrong", "stored-hash")).thenReturn(false)
+
+        wrongPassword()
+        service.recordFailedSignIn(admin.id)
+
+        verify(repository, never()).incrementFailedAttempts(any())
+        assertFalse(admin.permanentlyLocked)
+    }
+
+    @Test
+    fun `a lock recorded on an administrator earlier does not stop them signing in`() {
+        val admin = userWith(permanent = true).also { it.role = UserRole.ADMIN }
+        whenever(passwordService.matches("correct", "stored-hash")).thenReturn(true)
+
+        val result = rightPassword()
+
+        assertTrue(result.valid)
+        assertFalse(result.locked)
+    }
+
+    @Test
     fun `a completed sign-in clears earlier failed attempts`() {
         val user = userWith(attempts = 2)
         service.recordSignInSucceeded(user.id)

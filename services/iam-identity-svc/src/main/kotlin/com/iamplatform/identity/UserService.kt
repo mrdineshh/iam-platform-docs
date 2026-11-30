@@ -188,7 +188,9 @@ class UserService(
             ?: return VerifyPasswordResponse(valid = false)
         val hash = user.passwordHash ?: return VerifyPasswordResponse(valid = false)
         val now = clock.instant()
-        val lockedNow = user.isLockedAt(now)
+        // Administrators are never locked out by failed attempts (owner's decision 2026-11-30): a locked admin could leave an
+        // organization with nobody able to unlock anyone. A lock recorded on an admin before this rule is ignored too.
+        val lockedNow = user.role != UserRole.ADMIN && user.isLockedAt(now)
 
         if (!passwordService.matches(request.password, hash)) {
             // Deliberately the same shape as "user not found" above -- never
@@ -227,6 +229,7 @@ class UserService(
     // next failed attempt once settings are readable: an outage must neither
     // lock everyone out nor lose the count.
     private fun recordFailedAttempt(user: UserEntity, now: java.time.Instant) {
+        if (user.role == UserRole.ADMIN) return // administrators are never locked out (see verifyPassword)
         repository.incrementFailedAttempts(user.id)
         val settings = try {
             policyClient.securitySettings(user.tenantId)
