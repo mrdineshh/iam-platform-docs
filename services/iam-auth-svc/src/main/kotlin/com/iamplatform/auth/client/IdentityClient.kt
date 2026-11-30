@@ -21,6 +21,8 @@ data class VerifyPasswordResponse(
     val status: RemoteUserStatus? = null,
     val role: RemoteUserRole? = null,
     val groupId: UUID? = null,
+    // The user's IP-only groups (multi-group IP). Sent on to the policy engine, which uses them only if the tenant switched it on.
+    val ipGroupIds: List<UUID> = emptyList(),
     // Set (with valid=false) when the correct password was given for a locked
     // account -- see iam-identity-svc's verifyPassword for why it isn't
     // revealed to a wrong guess.
@@ -32,7 +34,7 @@ data class VerifyPasswordResponse(
 // to resolve a user by email without a password, which verify-password
 // can't do.
 /** Who an email belongs to and which OU they are in, or nothing: see iam-identity-svc's /users/lookup. */
-data class RemoteUserLookup(val id: UUID, val groupId: UUID?)
+data class RemoteUserLookup(val id: UUID, val groupId: UUID?, val ipGroupIds: List<UUID> = emptyList())
 
 data class RemoteUserListEntry(val id: UUID, val email: String, val role: RemoteUserRole)
 

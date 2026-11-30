@@ -11,6 +11,9 @@ import java.util.UUID
 
 enum class UserStatus { ACTIVE, SUSPENDED }
 
+/** STANDARD groups give app access; IP_ONLY groups decide sign-in networks only (docs/specs/multi-group-ip-SPEC.md). */
+enum class GroupKind { STANDARD, IP_ONLY }
+
 // Added for Service 14 (iam-admin-console) -- see docs/DECISIONS.md.
 // BUILD_PLAN.md's "two fixed roles" deviation (D3), actually implemented
 // for the first time here.
@@ -81,4 +84,8 @@ class GroupEntity(
 
     @Column(name = "created_at", nullable = false)
     var createdAt: Instant = Instant.now(),
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "kind", nullable = false, length = 16)
+    var kind: GroupKind = GroupKind.STANDARD,
 )

@@ -109,7 +109,7 @@ class AuthServiceTest {
         verify(auditPublisher).publish(captor.capture())
         assertEquals(AuditResult.DENIED, captor.firstValue.result)
         verify(geoClient, never()).resolve(any())
-        verify(policyClient, never()).evaluate(any(), any(), anyOrNull(), any(), anyOrNull())
+        verify(policyClient, never()).evaluate(any(), any(), anyOrNull(), any(), anyOrNull(), any())
     }
 
     @Test
@@ -120,7 +120,7 @@ class AuthServiceTest {
 
         val ex = assertThrows<LoginDeniedException> { service.login(request) }
         assertEquals("location could not be verified", ex.message)
-        verify(policyClient, never()).evaluate(any(), any(), anyOrNull(), any(), anyOrNull())
+        verify(policyClient, never()).evaluate(any(), any(), anyOrNull(), any(), anyOrNull(), any())
         verify(sessionClient, never()).issue(any(), any(), any(), any(), any())
     }
 
@@ -441,6 +441,33 @@ class AuthServiceTest {
     }
 
     @Test
+    fun `ipPreview sends the user's IP-only groups to the policy engine next to the main group`() {
+        arrangeGeo()
+        val chennai = UUID.randomUUID(); val bangalore = UUID.randomUUID()
+        whenever(identityClient.lookupUser(tenantId, "alice@acme.com")).thenReturn(RemoteUserLookup(userId, groupId, listOf(chennai, bangalore)))
+        whenever(policyClient.evaluate(tenantId, userId, groupId, "US", "8.8.8.8", listOf(chennai, bangalore)))
+            .thenReturn(EvaluateResponse(allowed = true))
+
+        assertEquals(true, service.ipPreview(ipRequest).allowed)
+        verify(policyClient).evaluate(tenantId, userId, groupId, "US", "8.8.8.8", listOf(chennai, bangalore))
+    }
+
+    @Test
+    fun `a real sign-in sends the user's IP-only groups to the policy engine too`() {
+        val chennai = UUID.randomUUID()
+        whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
+            .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE, groupId = groupId, ipGroupIds = listOf(chennai)))
+        arrangeGeo()
+        whenever(policyClient.evaluate(tenantId, userId, groupId, "US", "8.8.8.8", listOf(chennai)))
+            .thenReturn(EvaluateResponse(allowed = false, reason = "source IP is not in allowedCidrs", policyScopeApplied = "OU"))
+
+        val ex = assertThrows<LoginDeniedException> { service.login(request) }
+
+        assertEquals(AuthErrorCode.POLICY_DENIED, ex.errorCode)
+        verify(policyClient).evaluate(tenantId, userId, groupId, "US", "8.8.8.8", listOf(chennai))
+    }
+
+    @Test
     fun `ipPreview refuses with POLICY_DENIED and the reason when the policy says the address is not allowed`() {
         arrangeGeo()
         whenever(identityClient.lookupUser(tenantId, "alice@acme.com")).thenReturn(RemoteUserLookup(userId, groupId))
@@ -481,7 +508,7 @@ class AuthServiceTest {
         assertEquals("LOCATION_UNVERIFIED", service.ipPreview(ipRequest).errorCode)
 
         arrangeGeo()
-        whenever(policyClient.evaluate(any(), anyOrNull(), anyOrNull(), any(), anyOrNull())).thenThrow(org.springframework.web.client.ResourceAccessException("policy-svc is down"))
+        whenever(policyClient.evaluate(any(), anyOrNull(), anyOrNull(), any(), anyOrNull(), any())).thenThrow(org.springframework.web.client.ResourceAccessException("policy-svc is down"))
         assertEquals("POLICY_UNAVAILABLE", service.ipPreview(ipRequest).errorCode)
     }
 
@@ -489,7 +516,7 @@ class AuthServiceTest {
     fun `ipPreview never checks a password, a second factor or a push, and records nothing`() {
         arrangeGeo()
         whenever(identityClient.lookupUser(any(), any())).thenReturn(RemoteUserLookup(userId, groupId))
-        whenever(policyClient.evaluate(any(), anyOrNull(), anyOrNull(), any(), anyOrNull())).thenReturn(EvaluateResponse(allowed = false, reason = "denied"))
+        whenever(policyClient.evaluate(any(), anyOrNull(), anyOrNull(), any(), anyOrNull(), any())).thenReturn(EvaluateResponse(allowed = false, reason = "denied"))
 
         service.ipPreview(ipRequest)
 

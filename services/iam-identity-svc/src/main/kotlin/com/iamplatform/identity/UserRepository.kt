@@ -10,6 +10,7 @@ import java.util.UUID
 interface UserRepository : JpaRepository<UserEntity, UUID> {
     fun existsByTenantIdAndEmail(tenantId: UUID, email: String): Boolean
     fun findByTenantIdAndEmail(tenantId: UUID, email: String): UserEntity?
+    fun findByTenantIdAndEmailIgnoreCase(tenantId: UUID, email: String): UserEntity?
 
     // Added for the admin-console "Switch to user" picker.
     fun findByTenantId(tenantId: UUID): List<UserEntity>

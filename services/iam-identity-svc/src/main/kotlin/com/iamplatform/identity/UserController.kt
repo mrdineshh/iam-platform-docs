@@ -18,6 +18,7 @@ import java.util.UUID
 @RequestMapping("/api/v1/users")
 class UserController(
     private val userService: UserService,
+    private val ipGroupService: IpGroupService,
 ) {
 
     @PostMapping
@@ -31,16 +32,22 @@ class UserController(
     // matching the existing createUser/updateRole pattern.
     @GetMapping
     fun listUsers(@RequestParam tenantId: UUID): ResponseEntity<List<UserResponse>> =
-        ResponseEntity.ok(userService.listUsers(tenantId).map { it.toResponse() })
+        ResponseEntity.ok(
+            ipGroupService.idsByUser(tenantId).let { byUser ->
+                userService.listUsers(tenantId).map { it.toResponse().copy(ipGroupIds = byUser[it.id].orEmpty()) }
+            },
+        )
 
     // Service-to-service (iam-auth-svc's early location check). POST with the email in the body, see UserLookupRequest.
     @PostMapping("/lookup")
     fun lookup(@Valid @RequestBody request: UserLookupRequest): ResponseEntity<UserLookupResponse> =
-        userService.lookup(request.tenantId!!, request.email)?.let { ResponseEntity.ok(it) } ?: ResponseEntity.notFound().build()
+        userService.lookup(request.tenantId!!, request.email)
+            ?.let { ResponseEntity.ok(it.copy(ipGroupIds = ipGroupService.idsFor(it.id))) }
+            ?: ResponseEntity.notFound().build()
 
     @GetMapping("/{id}")
     fun getUser(@PathVariable id: UUID): ResponseEntity<UserResponse> =
-        ResponseEntity.ok(userService.getUser(id).toResponse())
+        ResponseEntity.ok(userService.getUser(id).toResponse().copy(ipGroupIds = ipGroupService.idsFor(id)))
 
     @PatchMapping("/{id}/status")
     fun updateStatus(
@@ -62,7 +69,21 @@ class UserController(
         @PathVariable id: UUID,
         @Valid @RequestBody request: AssignGroupRequest,
     ): ResponseEntity<UserResponse> =
-        ResponseEntity.ok(userService.assignGroup(id, request).toResponse())
+        run {
+            request.groupId?.let { ipGroupService.requireStandard(it) }
+            ResponseEntity.ok(userService.assignGroup(id, request).toResponse().copy(ipGroupIds = ipGroupService.idsFor(id)))
+        }
+
+    // Multi-group IP. Admin-gated and audited at iam-tenant-svc's proxy.
+    @GetMapping("/{id}/ip-groups")
+    fun getIpGroups(@PathVariable id: UUID): ResponseEntity<IpGroupsResponse> {
+        userService.getUser(id)
+        return ResponseEntity.ok(IpGroupsResponse(ipGroupService.idsFor(id)))
+    }
+
+    @PatchMapping("/{id}/ip-groups")
+    fun setIpGroups(@PathVariable id: UUID, @Valid @RequestBody request: SetIpGroupsRequest): ResponseEntity<IpGroupsResponse> =
+        ResponseEntity.ok(IpGroupsResponse(ipGroupService.setUserGroups(id, request.groupIds!!)))
 
     @PatchMapping("/{id}/password")
     fun setPassword(
@@ -88,5 +109,9 @@ class UserController(
 
     @PostMapping("/verify-password")
     fun verifyPassword(@Valid @RequestBody request: VerifyPasswordRequest): ResponseEntity<VerifyPasswordResponse> =
-        ResponseEntity.ok(userService.verifyPassword(request))
+        ResponseEntity.ok(
+            userService.verifyPassword(request).let { r ->
+                if (r.valid && r.userId != null) r.copy(ipGroupIds = ipGroupService.idsFor(r.userId)) else r
+            },
+        )
 }

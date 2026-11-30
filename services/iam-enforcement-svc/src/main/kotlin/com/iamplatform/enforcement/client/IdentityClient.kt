@@ -12,7 +12,15 @@ import java.util.UUID
 
 enum class RemoteUserStatus { ACTIVE, SUSPENDED }
 
-data class RemoteUser(val id: UUID, val tenantId: UUID, val status: RemoteUserStatus)
+data class RemoteUser(
+    val id: UUID,
+    val tenantId: UUID,
+    val status: RemoteUserStatus,
+    // The user's main group and IP-only groups. Sent to the policy engine, which applies them on a continuous check only when the
+    // tenant switched multi-group IP on (docs/specs/multi-group-ip-SPEC.md).
+    val groupId: UUID? = null,
+    val ipGroupIds: List<UUID> = emptyList(),
+)
 
 /**
  * Added 2026-10-26 (docs/DECISIONS.md) so continuous enforcement can

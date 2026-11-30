@@ -26,8 +26,14 @@ class GlobalExceptionHandler {
             ErrorResponse.of(HttpStatus.BAD_REQUEST.value(), "Bad Request", ex.message ?: "", request.requestURI, "WEAK_PASSWORD"),
         )
 
-    @ExceptionHandler(EmailAlreadyExistsException::class)
-    fun handleConflict(ex: EmailAlreadyExistsException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
+    @ExceptionHandler(InvalidIpGroupRequestException::class)
+    fun handleInvalidIpGroup(ex: InvalidIpGroupRequestException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+            ErrorResponse.of(HttpStatus.BAD_REQUEST.value(), "Bad Request", ex.message ?: "", request.requestURI),
+        )
+
+    @ExceptionHandler(EmailAlreadyExistsException::class, GroupKindConflictException::class)
+    fun handleConflict(ex: RuntimeException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.CONFLICT).body(
             ErrorResponse.of(HttpStatus.CONFLICT.value(), "Conflict", ex.message ?: "", request.requestURI),
         )

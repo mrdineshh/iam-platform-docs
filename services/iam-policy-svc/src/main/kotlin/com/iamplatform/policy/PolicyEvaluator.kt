@@ -47,6 +47,9 @@ object PolicyEvaluator {
         user: PolicyEntity?,
         country: String,
         sourceIp: String? = null,
+        // The user's extra IP-only groups (multi-group IP). Only their IP lists take part: allowed lists are united ("any group
+        // allows it") and blocked lists are united ("any group blocks it"). Empty = exactly the behaviour without the feature.
+        extraOus: List<PolicyEntity> = emptyList(),
     ): PolicyEvaluationResult {
         val mfaRequired = resolveAttribute(
             tenantHardCap = tenant?.mfaRequiredHardCap ?: false,
@@ -97,13 +100,13 @@ object PolicyEvaluator {
         val blockedCidrs = resolveAttribute(
             tenantHardCap = tenant?.blockedCidrsHardCap ?: false,
             tenantValue = tenant?.blockedCidrsList,
-            ouValue = ou?.blockedCidrsList,
+            ouValue = unionOf(ou?.blockedCidrsList, extraOus.map { it.blockedCidrsList }),
             userValue = user?.blockedCidrsList,
         )
         if (sourceIp != null && blockedCidrs.value != null && CidrMatcher.anyMatches(sourceIp, blockedCidrs.value)) {
             return PolicyEvaluationResult(
                 allowed = false,
-                reason = "source IP '$sourceIp' is in blockedCidrs",
+                reason = blockedReason(sourceIp, blockedCidrs.scope, extraOus),
                 policyScopeApplied = blockedCidrs.scope,
                 mfaRequired = mfaRequired,
                 totpReenrollEveryLogin = totpReenrollEveryLogin,
@@ -113,7 +116,7 @@ object PolicyEvaluator {
         val allowedCidrs = resolveAttribute(
             tenantHardCap = tenant?.allowedCidrsHardCap ?: false,
             tenantValue = tenant?.allowedCidrsList,
-            ouValue = ou?.allowedCidrsList,
+            ouValue = unionOf(ou?.allowedCidrsList, extraOus.map { it.allowedCidrsList }),
             userValue = user?.allowedCidrsList,
         )
         if (allowedCidrs.value != null) {
@@ -136,6 +139,23 @@ object PolicyEvaluator {
             allowed = true, reason = null, policyScopeApplied = null,
             mfaRequired = mfaRequired, totpReenrollEveryLogin = totpReenrollEveryLogin,
         )
+    }
+
+    /** The lists that exist, united. With no extra groups this is exactly [first], so nothing changes without the feature. */
+    private fun unionOf(first: List<String>?, others: List<List<String>?>): List<String>? {
+        if (others.isEmpty()) return first
+        val present = (listOf(first) + others).filterNotNull()
+        return if (present.isEmpty()) null else present.flatten().distinct()
+    }
+
+    /** Names the extra group that blocked the address, so the audit trail says which branch refused it. */
+    private fun blockedReason(ip: String, scope: PolicyScope?, extraOus: List<PolicyEntity>): String {
+        val hit = if (scope == PolicyScope.OU) {
+            extraOus.firstOrNull { e -> e.blockedCidrsList?.let { CidrMatcher.anyMatches(ip, it) } == true }
+        } else {
+            null
+        }
+        return if (hit == null) "source IP '$ip' is in blockedCidrs" else "source IP '$ip' is in blockedCidrs of group ${hit.scopeId}"
     }
 
     private data class ResolvedAttribute<T>(val value: T?, val scope: PolicyScope?)

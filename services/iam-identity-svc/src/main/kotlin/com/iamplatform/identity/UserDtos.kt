@@ -63,7 +63,7 @@ data class VerifyPasswordRequest(
 )
 
 /** Just enough to evaluate a person's sign-in policy before they have typed a password: who they are and which OU they are in. */
-data class UserLookupResponse(val id: UUID, val groupId: UUID?)
+data class UserLookupResponse(val id: UUID, val groupId: UUID?, val ipGroupIds: List<UUID> = emptyList())
 
 /** In the body, not the address: an email in a query string gets percent-encoded twice by the calling client and then never matches. */
 data class UserLookupRequest(@field:NotNull val tenantId: UUID?, @field:NotBlank val email: String)
@@ -83,6 +83,9 @@ data class VerifyPasswordResponse(
     val locked: Boolean = false,
     val lockedUntil: Instant? = null,
     val permanentlyLocked: Boolean = false,
+
+    // The user's IP-only groups (multi-group IP). iam-auth-svc forwards them to the policy engine next to groupId.
+    val ipGroupIds: List<UUID> = emptyList(),
 )
 
 data class UserResponse(
@@ -97,6 +100,7 @@ data class UserResponse(
     val locked: Boolean = false,
     val lockedUntil: Instant? = null,
     val permanentlyLocked: Boolean = false,
+    val ipGroupIds: List<UUID> = emptyList(),
 )
 
 fun UserEntity.toResponse(): UserResponse =
@@ -128,6 +132,25 @@ data class GroupResponse(
     val tenantId: UUID,
     val name: String,
     val createdAt: Instant,
+    val kind: GroupKind = GroupKind.STANDARD,
 )
 
-fun GroupEntity.toResponse(): GroupResponse = GroupResponse(id, tenantId, name, createdAt)
+fun GroupEntity.toResponse(): GroupResponse = GroupResponse(id, tenantId, name, createdAt, kind)
+
+data class SetIpGroupsRequest(@field:NotNull @field:Size(max = 50) val groupIds: List<UUID>?)
+
+data class IpGroupsResponse(val groupIds: List<UUID>)
+
+data class SetGroupKindRequest(@field:NotNull val kind: GroupKind?)
+
+data class BulkMembersRequest(@field:NotNull @field:Size(max = 500) val emails: List<String>?)
+
+data class RejectedMember(val email: String, val why: String)
+
+/** Every address lands in exactly one list; one bad line never fails the whole call. */
+data class BulkMembersResult(
+    val added: List<String>,
+    val alreadyMember: List<String>,
+    val notFound: List<String>,
+    val rejected: List<RejectedMember>,
+)

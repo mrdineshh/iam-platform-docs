@@ -29,8 +29,8 @@ class PolicyController(
         @Valid @RequestBody request: PutPolicyRequest,
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<PolicyResponse> {
-        adminAccessGuard.requireTenantAdmin(sessionToken, request.tenantId)
-        return ResponseEntity.ok(policyService.putPolicy(request).toResponse())
+        val adminId = adminAccessGuard.requireTenantAdmin(sessionToken, request.tenantId)
+        return ResponseEntity.ok(policyService.putPolicy(request, adminId.toString()).toResponse())
     }
 
     // Added for Service 14 (iam-admin-console).

@@ -2,6 +2,7 @@ package com.iamplatform.policy
 
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.util.UUID
 
@@ -39,6 +40,12 @@ data class PutPolicyRequest(
     val lockoutThreshold: Int? = null,
     val lockoutDurationMinutes: Int? = null,
     val lockoutPermanent: Boolean? = null,
+
+    // TENANT scope only. Null = leave the stored value unchanged (an older console that does not send it must not switch it off).
+    val multiGroupIpEnabled: Boolean? = null,
+    // Required (non-blank) when the request CHANGES multiGroupIpEnabled; kept in the audit log (spec 13.2).
+    @field:Size(max = 500)
+    val multiGroupIpReason: String? = null,
 )
 
 data class PolicyResponse(
@@ -66,6 +73,7 @@ data class PolicyResponse(
     val lockoutThreshold: Int?,
     val lockoutDurationMinutes: Int?,
     val lockoutPermanent: Boolean?,
+    val multiGroupIpEnabled: Boolean,
     val updatedAt: Instant,
 )
 
@@ -95,6 +103,7 @@ fun PolicyEntity.toResponse(): PolicyResponse =
         lockoutThreshold = lockoutThreshold,
         lockoutDurationMinutes = lockoutDurationMinutes,
         lockoutPermanent = lockoutPermanent,
+        multiGroupIpEnabled = multiGroupIpEnabled,
         updatedAt = updatedAt,
     )
 
@@ -104,6 +113,14 @@ data class EvaluateRequest(
 
     val ouId: UUID? = null,
     val userId: UUID? = null,
+
+    // The user's extra IP-only groups. Used only when the tenant has switched multi-group IP on; ignored otherwise.
+    @field:Size(max = 50)
+    val extraOuIds: List<UUID> = emptyList(),
+
+    // True when the caller is the continuous enforcement point. Such a call applies group rules only if the tenant switched
+    // multi-group IP on; with it off the call behaves exactly as it always did (tenant and user policy only).
+    val continuousCheck: Boolean = false,
 
     @field:NotBlank
     val country: String,

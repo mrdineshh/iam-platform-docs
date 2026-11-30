@@ -104,6 +104,10 @@ class PolicyEntity(
     @Column(name = "lockout_permanent")
     var lockoutPermanent: Boolean? = null,
 
+    // TENANT scope only. When true, a user's extra IP-only groups are combined in the IP check (docs/specs/multi-group-ip-SPEC.md).
+    @Column(name = "multi_group_ip_enabled", nullable = false)
+    var multiGroupIpEnabled: Boolean = false,
+
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Instant = Instant.now(),
 ) {

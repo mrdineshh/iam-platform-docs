@@ -14,7 +14,7 @@ class PolicyService(
     private val auditPublisher: AuditPublisher,
 ) {
 
-    fun putPolicy(request: PutPolicyRequest): PolicyEntity {
+    fun putPolicy(request: PutPolicyRequest, actorId: String? = null): PolicyEntity {
         val effectiveScopeId = when (request.scope) {
             PolicyScope.TENANT -> request.tenantId
             PolicyScope.OU, PolicyScope.USER ->
@@ -30,6 +30,9 @@ class PolicyService(
         }
 
         validateSecuritySettings(request)
+        if (request.multiGroupIpEnabled != null && request.scope != PolicyScope.TENANT) {
+            throw InvalidPolicyRequestException("multiGroupIpEnabled may only be set on scope=TENANT")
+        }
 
         val existing = repository.findByTenantIdAndScopeAndScopeId(request.tenantId, request.scope, effectiveScopeId)
         val policy = existing ?: PolicyEntity(
@@ -38,6 +41,15 @@ class PolicyService(
             scope = request.scope,
             scopeId = effectiveScopeId,
         )
+
+        // Unchanged unless the request says otherwise: a client that does not know about the switch must never turn it off.
+        // Checked before anything is modified, so a refused request leaves the stored policy untouched.
+        val switchBefore = policy.multiGroupIpEnabled
+        val switchAfter = request.multiGroupIpEnabled ?: switchBefore
+        val switchReason = request.multiGroupIpReason?.trim().orEmpty()
+        if (switchAfter != switchBefore && switchReason.isEmpty()) {
+            throw InvalidPolicyRequestException("a reason is required to change multiGroupIpEnabled")
+        }
 
         policy.allowedCountries = request.allowedCountries.toCsv()
         policy.allowedCountriesHardCap = request.allowedCountriesHardCap
@@ -59,9 +71,25 @@ class PolicyService(
         policy.lockoutThreshold = request.lockoutThreshold
         policy.lockoutDurationMinutes = request.lockoutDurationMinutes
         policy.lockoutPermanent = request.lockoutPermanent
+        policy.multiGroupIpEnabled = switchAfter
         policy.updatedAt = java.time.Instant.now()
 
         val saved = repository.save(policy)
+
+        if (switchAfter != switchBefore) {
+            auditPublisher.publish(
+                AuditEvent(
+                    correlationId = CorrelationId.get(),
+                    tenantId = saved.tenantId,
+                    actorType = if (actorId != null) ActorType.ADMIN else ActorType.SYSTEM,
+                    actorId = actorId ?: "iam-policy-svc",
+                    action = if (switchAfter) "policy.multi_group_ip.enabled" else "policy.multi_group_ip.disabled",
+                    result = AuditResult.SUCCESS,
+                    reason = switchReason,
+                    policyScopeApplied = saved.scope.name,
+                ),
+            )
+        }
 
         auditPublisher.publish(
             AuditEvent(
@@ -133,13 +161,25 @@ class PolicyService(
 
     fun evaluate(request: EvaluateRequest): PolicyEvaluationResult {
         val tenantPolicy = repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.TENANT, request.tenantId)
-        val ouPolicy = request.ouId?.let {
-            repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.OU, it)
+        val multiGroupIp = tenantPolicy?.multiGroupIpEnabled == true
+        // The continuous enforcement point has never applied group rules. It keeps not doing so unless the tenant switched
+        // multi-group IP on, so with the switch off every existing tenant behaves exactly as before.
+        val applyGroups = !request.continuousCheck || multiGroupIp
+        val ouPolicy = if (applyGroups) {
+            request.ouId?.let { repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.OU, it) }
+        } else {
+            null
+        }
+        val extraOus = if (multiGroupIp && applyGroups) {
+            request.extraOuIds.distinct().filter { it != request.ouId }
+                .mapNotNull { repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.OU, it) }
+        } else {
+            emptyList()
         }
         val userPolicy = request.userId?.let {
             repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.USER, it)
         }
 
-        return PolicyEvaluator.evaluate(tenantPolicy, ouPolicy, userPolicy, request.country, request.sourceIp)
+        return PolicyEvaluator.evaluate(tenantPolicy, ouPolicy, userPolicy, request.country, request.sourceIp, extraOus)
     }
 }

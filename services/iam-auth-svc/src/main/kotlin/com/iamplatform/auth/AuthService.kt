@@ -80,7 +80,7 @@ class AuthService(
             throw LoginDeniedException("account suspended", AuthErrorCode.ACCOUNT_SUSPENDED)
         }
 
-        val (country, decision, geo) = resolvePolicy(request.tenantId, userId, verified.groupId, request.sourceIp)
+        val (country, decision, geo) = resolvePolicy(request.tenantId, userId, verified.groupId, request.sourceIp, verified.ipGroupIds)
         if (!decision.allowed) {
             audit(
                 request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
@@ -216,7 +216,7 @@ class AuthService(
             throw LoginDeniedException("account suspended", AuthErrorCode.ACCOUNT_SUSPENDED)
         }
 
-        val (country, decision, _) = resolvePolicy(request.tenantId, userId, verified.groupId, request.sourceIp)
+        val (country, decision, _) = resolvePolicy(request.tenantId, userId, verified.groupId, request.sourceIp, verified.ipGroupIds)
         if (!decision.allowed) {
             audit(
                 request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
@@ -280,7 +280,7 @@ class AuthService(
         } catch (ex: Exception) {
             null
         }
-        val (country, decision, _) = resolvePolicy(request.tenantId, user?.id, user?.groupId, request.sourceIp)
+        val (country, decision, _) = resolvePolicy(request.tenantId, user?.id, user?.groupId, request.sourceIp, user?.ipGroupIds.orEmpty())
         // One line per early check so an administrator can see which address the platform actually saw and what it decided. No email, no token.
         ipPreviewLog.info(
             "ip-preview tenant={} ip={} country={} userKnown={} allowed={} scope={} reason={}",
@@ -300,7 +300,9 @@ class AuthService(
     }
 
     /** Shared by login() and precheck() -- resolves geo + merged policy, including mfaRequired. */
-    private fun resolvePolicy(tenantId: UUID, userId: UUID?, groupId: UUID?, sourceIp: String): Triple<String?, PolicyDecision, GeoResolution?> {
+    private fun resolvePolicy(
+        tenantId: UUID, userId: UUID?, groupId: UUID?, sourceIp: String, ipGroupIds: List<UUID> = emptyList(),
+    ): Triple<String?, PolicyDecision, GeoResolution?> {
         // Section 4.6: iam-geo-svc unreachable -> unresolved/high-risk, never
         // an automatic pass. Caught here, not left to propagate, so an
         // infra blip on the geo lookup degrades to a denial, not a 503.
@@ -310,7 +312,7 @@ class AuthService(
         val decision = if (country == null) {
             PolicyDecision(allowed = false, reason = "location could not be verified", scope = null)
         } else {
-            val evaluation = orNull { policyClient.evaluate(tenantId, userId, groupId, country, sourceIp) }
+            val evaluation = orNull { policyClient.evaluate(tenantId, userId, groupId, country, sourceIp, ipGroupIds) }
             if (evaluation == null) {
                 PolicyDecision(allowed = false, reason = "policy could not be evaluated", scope = null)
             } else {
