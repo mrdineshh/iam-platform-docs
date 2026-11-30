@@ -440,13 +440,40 @@ class UserServiceTest {
     }
 
     @Test
-    fun `a correct password resets earlier failed attempts`() {
+    fun `a correct password alone keeps earlier failed attempts, because the second factor may still fail`() {
         val user = userWith(attempts = 2)
         whenever(passwordService.matches("correct", "stored-hash")).thenReturn(true)
 
         assertTrue(rightPassword().valid)
 
+        assertEquals(2, user.failedLoginAttempts)
+    }
+
+    @Test
+    fun `a completed sign-in clears earlier failed attempts`() {
+        val user = userWith(attempts = 2)
+        service.recordSignInSucceeded(user.id)
         assertEquals(0, user.failedLoginAttempts)
+    }
+
+    @Test
+    fun `a wrong second-factor code counts like a wrong password and locks at the threshold until an admin unlocks`() {
+        val user = userWith(attempts = 2)
+        whenever(policyClient.securitySettings(tenantId)).thenReturn(settings(lockoutThreshold = 3, lockoutPermanent = true))
+        // the database holds 3 after the increment for this attempt
+        whenever(repository.incrementFailedAttempts(user.id)).thenAnswer { user.failedLoginAttempts = 3; 1 }
+
+        val after = service.recordFailedSignIn(user.id)
+
+        verify(repository).incrementFailedAttempts(user.id)
+        assertTrue(after.permanentlyLocked)
+    }
+
+    @Test
+    fun `a wrong second-factor code on an already locked account is not counted`() {
+        val user = userWith(permanent = true)
+        service.recordFailedSignIn(user.id)
+        verify(repository, never()).incrementFailedAttempts(any())
     }
 
     @Test

@@ -107,6 +107,15 @@ class UserController(
     fun unlockUser(@PathVariable id: UUID): ResponseEntity<UserResponse> =
         ResponseEntity.ok(userService.unlockUser(id).toResponse())
 
+    // Service-to-service (iam-auth-svc). A wrong second-factor code counts as a failed sign-in; a completed sign-in clears the count.
+    @PostMapping("/{id}/sign-in-failed")
+    fun signInFailed(@PathVariable id: UUID): ResponseEntity<UserResponse> =
+        ResponseEntity.ok(userService.recordFailedSignIn(id).toResponse())
+
+    @PostMapping("/{id}/sign-in-succeeded")
+    fun signInSucceeded(@PathVariable id: UUID): ResponseEntity<UserResponse> =
+        ResponseEntity.ok(userService.recordSignInSucceeded(id).toResponse())
+
     @PostMapping("/verify-password")
     fun verifyPassword(@Valid @RequestBody request: VerifyPasswordRequest): ResponseEntity<VerifyPasswordResponse> =
         ResponseEntity.ok(

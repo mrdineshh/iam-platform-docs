@@ -38,6 +38,8 @@ data class RemoteUserLookup(val id: UUID, val groupId: UUID?, val ipGroupIds: Li
 
 data class RemoteUserListEntry(val id: UUID, val email: String, val role: RemoteUserRole)
 
+data class RemoteLockState(val locked: Boolean = false, val permanentlyLocked: Boolean = false)
+
 /**
  * The only path allowed to check a password (AP-3-adjacent: iam-auth-svc
  * never touches password hashes itself -- iam-identity-svc owns that,
@@ -58,6 +60,13 @@ class IdentityClient(
         retryRegistry,
         "identity-svc",
     )
+
+    // FR-3.5: a wrong second-factor code counts towards the account lockout like a wrong password; a completed sign-in clears the count.
+    fun recordSignInFailed(userId: UUID): RemoteLockState =
+        client.post("/api/v1/users/$userId/sign-in-failed", emptyMap<String, String>(), RemoteLockState::class.java)
+
+    fun recordSignInSucceeded(userId: UUID): RemoteLockState =
+        client.post("/api/v1/users/$userId/sign-in-succeeded", emptyMap<String, String>(), RemoteLockState::class.java)
 
     fun verifyPassword(tenantId: UUID, email: String, password: String): VerifyPasswordResponse =
         client.post(

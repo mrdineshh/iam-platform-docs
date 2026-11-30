@@ -60,6 +60,21 @@ class AuthServiceTest {
     private val request = LoginRequest(tenantId, "alice@acme.com", "correct-password", "8.8.8.8")
 
     @Test
+    fun `a successful sign-in clears the failed-attempt count, and a failure to do so never blocks it`() {
+        whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
+            .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE))
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyClient.evaluate(tenantId, userId, null, "US", "8.8.8.8")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(deviceClient.sendPush(tenantId, userId)).thenReturn(PushSendResult(UUID.randomUUID(), RemotePushResult.APPROVED))
+        whenever(sessionClient.issue(eq(tenantId), eq(userId), eq("8.8.8.8"), any(), any()))
+            .thenReturn(IssuedSession("tok-1", UUID.randomUUID(), Instant.now()))
+        whenever(identityClient.recordSignInSucceeded(userId)).thenThrow(IllegalStateException("identity down"))
+
+        assertEquals("tok-1", service.login(request).token)
+        verify(identityClient).recordSignInSucceeded(userId)
+    }
+
+    @Test
     fun `successful login (push approved) issues a session and publishes auth-login_success`() {
         whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
             .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE))
@@ -218,6 +233,37 @@ class AuthServiceTest {
         val result = service.login(request)
 
         assertEquals("ADMIN", result.role)
+    }
+
+    @Test
+    fun `a wrong TOTP code is counted towards the account lockout`() {
+        val totpRequest = LoginRequest(tenantId, "alice@acme.com", "correct-password", "8.8.8.8", totpCode = "000000")
+        whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
+            .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE))
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyClient.evaluate(tenantId, userId, null, "US", "8.8.8.8")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(deviceClient.verifyTotp(tenantId, userId, "000000"))
+            .thenReturn(TotpVerifyResult(valid = false, status = RemoteDeviceStatus.PENDING))
+
+        assertThrows<LoginDeniedException> { service.login(totpRequest) }
+
+        verify(identityClient).recordSignInFailed(userId)
+        verify(identityClient, never()).recordSignInSucceeded(any())
+    }
+
+    @Test
+    fun `a failure to record the wrong code does not change the refusal`() {
+        val totpRequest = LoginRequest(tenantId, "alice@acme.com", "correct-password", "8.8.8.8", totpCode = "000000")
+        whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
+            .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE))
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyClient.evaluate(tenantId, userId, null, "US", "8.8.8.8")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(deviceClient.verifyTotp(tenantId, userId, "000000"))
+            .thenReturn(TotpVerifyResult(valid = false, status = RemoteDeviceStatus.PENDING))
+        whenever(identityClient.recordSignInFailed(userId)).thenThrow(IllegalStateException("identity down"))
+
+        val ex = assertThrows<LoginDeniedException> { service.login(totpRequest) }
+        assertEquals(AuthErrorCode.TOTP_INVALID, ex.errorCode)
     }
 
     @Test

@@ -131,6 +131,9 @@ class AuthService(
 
             val mfaDenial = verifySecondFactor(request, userId)
             if (mfaDenial != null) {
+                // A wrong code counts towards the account lockout, exactly like a wrong password (FR-3.5). Best effort: a failure to
+                // record it never changes the answer, which is already a refusal.
+                if (mfaDenial.second == AuthErrorCode.TOTP_INVALID) runCatching { identityClient.recordSignInFailed(userId) }
                 audit(
                     request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
                     mfaDenial.first, request.sourceIp, geo = country, policyScopeApplied = decision.scope,
@@ -161,6 +164,8 @@ class AuthService(
         val place = listOfNotNull(geo?.city, geo?.region, country).joinToString(", ")
         val where = listOf(place, request.userAgent?.take(120).orEmpty()).filter { it.isNotBlank() }.joinToString(" | ").ifBlank { null }
         audit(request.tenantId, userId.toString(), "auth.login_success", AuditResult.SUCCESS, where, request.sourceIp, geo = country)
+        // The whole sign-in succeeded, so earlier failed attempts no longer count. Best effort: never blocks a sign-in.
+        runCatching { identityClient.recordSignInSucceeded(userId) }
 
         return LoginResponse(session.token, session.sessionId, session.expiresAt, role = role.name)
     }

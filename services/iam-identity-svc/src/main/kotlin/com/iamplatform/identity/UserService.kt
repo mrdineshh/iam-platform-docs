@@ -210,8 +210,10 @@ class UserService(
             )
         }
 
-        // A correct password clears the counter and any lock that has expired.
-        if (user.failedLoginAttempts != 0 || user.lockedUntil != null) {
+        // An expired temporary lock is a fresh start. Otherwise a correct password alone does NOT clear the count: a wrong
+        // second-factor code also counts as a failed sign-in (recordFailedSignIn), so someone who knows the password cannot keep
+        // guessing codes. The count is cleared when the whole sign-in succeeds (recordSignInSucceeded) or an admin unlocks.
+        if (user.lockedUntil != null) {
             user.failedLoginAttempts = 0
             user.lockedUntil = null
             repository.save(user)
@@ -258,6 +260,27 @@ class UserService(
                     "; user=${fresh.id}",
             ),
         )
+    }
+
+    /**
+     * A sign-in that got past the password failed at the second factor (a wrong code). Counted exactly like a wrong password, so
+     * the tenant's lockout (for example 3 attempts, until an admin unlocks) covers both. Not counted while already locked.
+     */
+    fun recordFailedSignIn(id: UUID): UserEntity {
+        val user = getUser(id)
+        val now = clock.instant()
+        if (!user.isLockedAt(now)) recordFailedAttempt(user, now)
+        return getUser(id)
+    }
+
+    /** The whole sign-in succeeded (password and second factor): earlier failures no longer count. */
+    fun recordSignInSucceeded(id: UUID): UserEntity {
+        val user = getUser(id)
+        if (user.failedLoginAttempts != 0) {
+            user.failedLoginAttempts = 0
+            repository.save(user)
+        }
+        return user
     }
 
     /** Clears the lock and the failed-attempt counter. The admin who asked is audited by iam-tenant-svc. */
