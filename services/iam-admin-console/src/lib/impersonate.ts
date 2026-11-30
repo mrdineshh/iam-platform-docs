@@ -11,6 +11,8 @@ export interface AdminUserListEntry {
   locked?: boolean;
   lockedUntil?: string | null;
   permanentlyLocked?: boolean;
+  /** The IP-only groups the user belongs to (multi-group IP). */
+  ipGroupIds?: string[];
 }
 
 export interface ImpersonateResult {

@@ -35,6 +35,7 @@ data class RemoteUserListEntry(
     val locked: Boolean = false,
     val lockedUntil: java.time.Instant? = null,
     val permanentlyLocked: Boolean = false,
+    val ipGroupIds: List<UUID> = emptyList(),
 )
 
 /** The body iam-identity-svc returns on a 4xx -- only what the console needs to show. */

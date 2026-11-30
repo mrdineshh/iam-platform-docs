@@ -19,6 +19,7 @@ import java.util.UUID
 class SamlSpController(
     private val service: SamlSpService,
     private val adminAccessGuard: AdminAccessGuard,
+    private val ipOnlyGroupGuard: IpOnlyGroupGuard,
 ) {
 
     @PostMapping
@@ -89,6 +90,7 @@ class SamlSpController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<AppGroupsResponse> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        ipOnlyGroupGuard.requireNoneIpOnly(tenantId, request.groupIds)
         service.setGroups(id, request.groupIds)
         return ResponseEntity.ok(AppGroupsResponse(request.groupIds))
     }

@@ -14,7 +14,7 @@ import {
 import { summarizeTargets } from "@/lib/provisioning";
 import { listTenantUsers, type AdminUserListEntry } from "@/lib/impersonate";
 import { getPolicy, putPolicy, type Policy } from "@/lib/policy";
-import { listGroups, assignUserToGroup, type Group } from "@/lib/groups";
+import { listGroups, assignUserToGroup, isIpOnly, type Group } from "@/lib/groups";
 import { getGoogleWorkspaceConfig } from "@/lib/googleWorkspace";
 import { loadSession } from "@/lib/session";
 import { getTenant } from "@/lib/tenant";
@@ -38,6 +38,7 @@ import { useTable } from "@/lib/useTable";
 import { UserSessionsDialog } from "@/components/UserSessionsDialog";
 import { UserProvisioningDialog } from "@/components/UserProvisioningDialog";
 import { ResetPasswordDialog } from "@/components/ResetPasswordDialog";
+import { UserIpGroupsDialog } from "@/components/UserIpGroupsDialog";
 
 // "" / "true" / "false" rather than boolean | null directly -- an HTML
 // <select> only ever carries a string value, and this third state
@@ -108,6 +109,7 @@ export function UsersPage() {
   const [changingStatusId, setChangingStatusId] = useState<string | null>(null);
   const [resettingTwoFactorId, setResettingTwoFactorId] = useState<string | null>(null);
   const [resetPasswordFor, setResetPasswordFor] = useState<{ id: string; label: string } | null>(null);
+  const [ipGroupsFor, setIpGroupsFor] = useState<{ id: string; label: string; current: string[] } | null>(null);
   const [justCreated, setJustCreated] = useState<CreatedUser | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   // What the admin hands to the new user. The password is kept only until this card is closed.
@@ -653,7 +655,7 @@ Temporary password: ${handover.password}`)
                         onChange={(e) => void handleGroupChange(u.id, e.target.value)}
                       >
                         <option value="">No OU</option>
-                        {groups.map((g) => (
+                        {groups.filter((g) => !isIpOnly(g)).map((g) => (
                           <option key={g.id} value={g.id}>
                             {g.name}
                           </option>
@@ -708,6 +710,16 @@ Temporary password: ${handover.password}`)
                         >
                           Apps
                         </button>
+                        {groups.some(isIpOnly) && (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            title="The IP-only OUs (for example one per branch) this user belongs to"
+                            onClick={() => setIpGroupsFor({ id: u.id, label: u.displayName, current: u.ipGroupIds ?? [] })}
+                          >
+                            IP groups{(u.ipGroupIds ?? []).length > 0 ? ` (${(u.ipGroupIds ?? []).length})` : ""}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-secondary btn-sm"
@@ -769,6 +781,16 @@ Temporary password: ${handover.password}`)
           />
         </div>
         </>
+      )}
+      {ipGroupsFor && (
+        <UserIpGroupsDialog
+          userId={ipGroupsFor.id}
+          userLabel={ipGroupsFor.label}
+          ipGroups={groups.filter(isIpOnly)}
+          current={ipGroupsFor.current}
+          onClose={() => setIpGroupsFor(null)}
+          onSaved={() => void refreshUsers()}
+        />
       )}
       {resetPasswordFor && (
         <ResetPasswordDialog

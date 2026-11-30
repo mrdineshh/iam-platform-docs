@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
-import { listGroups, createGroup, assignUserToGroup, deleteGroup, deleteGroupOrgUnit, type Group } from "@/lib/groups";
+import {
+  listGroups, createGroup, assignUserToGroup, deleteGroup, deleteGroupOrgUnit, setGroupKind, bulkAddGroupMembers, setUserIpGroups,
+  isIpOnly, type Group, type BulkMembersResult,
+} from "@/lib/groups";
+import { parseEmails, parseRanges, mergeRanges } from "@/lib/bulkParse";
 import { getPolicy, putPolicy, type Policy } from "@/lib/policy";
 import { listTenantUsers, type AdminUserListEntry } from "@/lib/impersonate";
 import { getAppGroups, setAppGroups, type AppKind } from "@/lib/appGroups";
@@ -20,7 +24,7 @@ import {
   StatusBadge,
   TableToolbar,
 } from "@/components/ui";
-import { useConfirm, useToast } from "@/components/feedback";
+import { useConfirm, useConfirmReason, useToast } from "@/components/feedback";
 import { useTable } from "@/lib/useTable";
 
 // Same "connected app" shape ClientsPage builds, just the minimum this page
@@ -85,9 +89,13 @@ export function GroupsPage() {
       return;
     }
     try {
-      await createGroup(session.tenantId, newGroupName.trim(), session.token);
+      const created = await createGroup(session.tenantId, newGroupName.trim(), session.token);
+      if (newGroupIpOnly) {
+        await setGroupKind(session.tenantId, created.id, "IP_ONLY", "Created as an IP-only group", session.token);
+      }
       setNewGroupName("");
-      toast.success("OU created.");
+      setNewGroupIpOnly(false);
+      toast.success(newGroupIpOnly ? "IP-only OU created." : "OU created.");
       await refresh(false);
     } catch (err) {
       toast.error(errorMessage(err));
@@ -121,6 +129,8 @@ export function GroupsPage() {
     }
   }
 
+  const [newGroupIpOnly, setNewGroupIpOnly] = useState(false);
+
   // Search box above the OU list: matches an OU's name, ignoring case.
   const [ouQuery, setOuQuery] = useState("");
   const visibleGroups = ouQuery.trim()
@@ -146,6 +156,10 @@ export function GroupsPage() {
 
       <form className="inline-form" style={{ marginTop: 0 }} onSubmit={(e) => void handleCreateGroup(e)}>
         <input placeholder="New OU name (e.g. Finance)" value={newGroupName} onChange={(e) => setNewGroupName(e.target.value)} />
+        <label className="checkbox-field" title="An IP-only OU decides which networks its members can sign in from. It gives no app access.">
+          <input type="checkbox" checked={newGroupIpOnly} onChange={(e) => setNewGroupIpOnly(e.target.checked)} />
+          IP only
+        </label>
         <button type="submit">+ Create OU</button>
       </form>
 
@@ -178,6 +192,7 @@ export function GroupsPage() {
                 onAssign={handleAssign}
                 onDelete={handleDeleteGroup}
                 onError={setError}
+                onRefresh={() => void refresh(false)}
               />
             ))
           )}
@@ -262,6 +277,7 @@ function GroupCard({
   onAssign,
   onDelete,
   onError,
+  onRefresh,
 }: {
   group: Group;
   users: AdminUserListEntry[];
@@ -271,7 +287,13 @@ function GroupCard({
   onAssign: (userId: string, groupId: string) => void;
   onDelete: (group: Group) => void;
   onError: (msg: string) => void;
+  onRefresh: () => void;
 }) {
+  const ipOnly = isIpOnly(group);
+  const confirmReason = useConfirmReason();
+  const [pasteEmails, setPasteEmails] = useState("");
+  const [bulkResult, setBulkResult] = useState<BulkMembersResult | null>(null);
+  const [bulkPending, setBulkPending] = useState(false);
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [mfaRequired, setMfaRequired] = useState<"" | "true" | "false">("");
   const [allowedCidrs, setAllowedCidrs] = useState<string[]>([""]);
@@ -434,28 +456,121 @@ function GroupCard({
     }
   }
 
-  const members = users.filter((u) => u.groupId === group.id);
-  const nonMembers = users.filter((u) => u.groupId !== group.id);
+  // ---- IP-only groups (docs/specs/multi-group-ip-SPEC.md). Every change asks for a reason, kept in the audit log.
+  async function changeKind() {
+    const toIpOnly = !ipOnly;
+    const reason = await confirmReason({
+      title: toIpOnly ? `Make "${group.name}" an IP-only OU?` : `Make "${group.name}" a normal OU?`,
+      message: toIpOnly
+        ? "An IP-only OU decides which networks its members can sign in from and gives no app access. It cannot be anyone's main OU, and it must have no app access and no main-OU members first."
+        : "It will give app access again and can be someone's main OU. It must have no IP-only members first.",
+      confirmLabel: toIpOnly ? "Make IP only" : "Make normal",
+    });
+    if (!reason) return;
+    try {
+      await setGroupKind(tenantId, group.id, toIpOnly ? "IP_ONLY" : "STANDARD", reason, sessionToken);
+      toast.success(toIpOnly ? `${group.name} is now an IP-only OU.` : `${group.name} is now a normal OU.`);
+      onRefresh();
+    } catch (err) {
+      onError(errorMessage(err));
+    }
+  }
+
+  async function changeIpMembership(user: AdminUserListEntry, add: boolean) {
+    const reason = await confirmReason({
+      title: add ? `Add ${user.displayName} to "${group.name}"?` : `Remove ${user.displayName} from "${group.name}"?`,
+      message: add
+        ? "They will be able to sign in from this OU's allowed networks, and refused from its blocked ones."
+        : "This OU's network rules will no longer apply to them.",
+      confirmLabel: add ? "Add" : "Remove",
+    });
+    if (!reason) return;
+    const current = user.ipGroupIds ?? [];
+    const next = add ? Array.from(new Set([...current, group.id])) : current.filter((id) => id !== group.id);
+    try {
+      await setUserIpGroups(tenantId, user.id, next, reason, sessionToken);
+      toast.success(add ? "Member added." : "Member removed.");
+      onRefresh();
+    } catch (err) {
+      onError(errorMessage(err));
+    }
+  }
+
+  async function addPastedEmails() {
+    const parsed = parseEmails(pasteEmails);
+    if (parsed.emails.length === 0) {
+      onError("Paste at least one email address.");
+      return;
+    }
+    if (parsed.emails.length > 500) {
+      onError("Paste at most 500 addresses at a time.");
+      return;
+    }
+    const reason = await confirmReason({
+      title: `Add ${parsed.emails.length} ${parsed.emails.length === 1 ? "person" : "people"} to "${group.name}"?`,
+      message: "They must already have an account. Anyone who does not is listed afterwards; nothing is created.",
+      confirmLabel: "Add them",
+    });
+    if (!reason) return;
+    setBulkPending(true);
+    setBulkResult(null);
+    try {
+      const result = await bulkAddGroupMembers(tenantId, group.id, parsed.emails, reason, sessionToken);
+      setBulkResult(result);
+      if (result.notFound.length === 0 && result.rejected.length === 0) setPasteEmails("");
+      toast.success(`${result.added.length} added.`);
+      onRefresh();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBulkPending(false);
+    }
+  }
+
+  const members = ipOnly ? users.filter((u) => (u.ipGroupIds ?? []).includes(group.id)) : users.filter((u) => u.groupId === group.id);
+  const nonMembers = ipOnly ? users.filter((u) => !(u.ipGroupIds ?? []).includes(group.id)) : users.filter((u) => u.groupId !== group.id);
+  const pastePreview = ipOnly ? parseEmails(pasteEmails) : null;
 
   return (
     <section className="card card--padded group-card">
       <div className="group-card__header">
         <h3>
-          {group.name} <StatusBadge tone="neutral">{members.length} member{members.length === 1 ? "" : "s"}</StatusBadge>
+          {group.name} {ipOnly && <StatusBadge tone="info">IP only</StatusBadge>}{" "}
+          <StatusBadge tone="neutral">{members.length} member{members.length === 1 ? "" : "s"}</StatusBadge>
         </h3>
         <div className="row-actions">
-          <button type="button" className="btn-secondary btn-sm" disabled={pushingToGoogle} onClick={() => void pushToGoogle()}>
-            <PendingLabel pending={pushingToGoogle} idle="Push to Google as OU" busy="Pushing…" />
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            title={ipOnly ? "Give this OU app access again" : "Make this OU decide sign-in networks only"}
+            onClick={() => void changeKind()}
+          >
+            {ipOnly ? "Make normal OU" : "Make IP only"}
           </button>
-          <button type="button" className="btn-danger btn-sm" disabled={deletingOu} onClick={() => void deleteOu()}>
-            <PendingLabel pending={deletingOu} idle="Delete Google OU" busy="Deleting…" />
-          </button>
+          {!ipOnly && (
+            <>
+              <button type="button" className="btn-secondary btn-sm" disabled={pushingToGoogle} onClick={() => void pushToGoogle()}>
+                <PendingLabel pending={pushingToGoogle} idle="Push to Google as OU" busy="Pushing…" />
+              </button>
+              <button type="button" className="btn-danger btn-sm" disabled={deletingOu} onClick={() => void deleteOu()}>
+                <PendingLabel pending={deletingOu} idle="Delete Google OU" busy="Deleting…" />
+              </button>
+            </>
+          )}
           <button type="button" className="btn-danger btn-sm" onClick={() => onDelete(group)}>
             Delete OU
           </button>
         </div>
       </div>
 
+      {ipOnly && (
+        <p className="hint" style={{ marginTop: 0 }}>
+          This is an IP-only OU: it decides which networks its members can sign in from and gives no app access. Members keep their
+          apps from their own main OU. It only takes effect when "Several IP groups per user" is on in Access policy.
+        </p>
+      )}
+
+      {!ipOnly && (
       <div className="group-card__section" style={{ marginTop: 0, paddingTop: 0, borderTop: "none" }}>
         <h4 className="group-card__section-title">Apps this OU can open</h4>
         {appError && <Alert kind="error">{appError}</Alert>}
@@ -480,6 +595,7 @@ function GroupCard({
           </div>
         )}
       </div>
+      )}
 
       <div className="group-card__section">
         <h4 className="group-card__section-title">Sign-in policy</h4>
@@ -532,14 +648,31 @@ function GroupCard({
                     <span className="cell-user__sub">{u.email}</span>
                   </span>
                 </span>
-                <button type="button" className="btn-secondary btn-sm" onClick={() => onAssign(u.id, "")}>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => (ipOnly ? void changeIpMembership(u, false) : onAssign(u.id, ""))}
+                >
                   Remove
                 </button>
               </li>
             ))}
           </ul>
         )}
-        <select defaultValue="" onChange={(e) => e.target.value && onAssign(e.target.value, group.id)}>
+        <select
+          defaultValue=""
+          onChange={(e) => {
+            const id = e.target.value;
+            if (!id) return;
+            if (ipOnly) {
+              const user = users.find((u) => u.id === id);
+              if (user) void changeIpMembership(user, true);
+              e.target.value = "";
+            } else {
+              onAssign(id, group.id);
+            }
+          }}
+        >
           <option value="" disabled>
             + Add a member…
           </option>
@@ -549,6 +682,47 @@ function GroupCard({
             </option>
           ))}
         </select>
+
+        {ipOnly && (
+          <div style={{ marginTop: 12 }}>
+            <label className="login-form__field">
+              Add many people at once (emails, one per line or separated by commas)
+              <textarea
+                rows={4}
+                value={pasteEmails}
+                onChange={(e) => setPasteEmails(e.target.value)}
+                placeholder={"ravi@example.com\nmeena@example.com"}
+              />
+            </label>
+            <div className="form-actions" style={{ marginTop: 6 }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={bulkPending || !pastePreview || pastePreview.emails.length === 0}
+                onClick={() => void addPastedEmails()}
+              >
+                <PendingLabel
+                  pending={bulkPending}
+                  idle={`Add ${pastePreview?.emails.length ?? 0} ${(pastePreview?.emails.length ?? 0) === 1 ? "person" : "people"}`}
+                  busy="Adding…"
+                />
+              </button>
+              {pastePreview && pastePreview.duplicates > 0 && (
+                <span className="hint">{pastePreview.duplicates} repeated address{pastePreview.duplicates === 1 ? "" : "es"} ignored.</span>
+              )}
+            </div>
+            {bulkResult && (
+              <Alert kind={bulkResult.notFound.length + bulkResult.rejected.length > 0 ? "error" : "success"}>
+                {bulkResult.added.length} added, {bulkResult.alreadyMember.length} already in this OU
+                {bulkResult.notFound.length > 0 && <>; <strong>no account for:</strong> {bulkResult.notFound.join(", ")}</>}
+                {bulkResult.rejected.length > 0 && (
+                  <>; <strong>skipped:</strong> {bulkResult.rejected.map((r) => `${r.email} (${r.why})`).join(", ")}</>
+                )}
+                .
+              </Alert>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -594,7 +768,54 @@ function CidrRangeRows({
       <button type="button" className="btn-secondary" onClick={() => onChange([...values, ""])}>
         + Add another range
       </button>
+      <PasteRanges values={values} onChange={onChange} />
     </>
+  );
+}
+
+/** "Add many ranges at once": paste a list (one per line, or comma separated); only valid IPv4 ranges are added, the rest are listed. */
+function PasteRanges({ values, onChange }: { values: string[]; onChange: (next: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+
+  function add() {
+    const parsed = parseRanges(text);
+    if (parsed.valid.length > 0) onChange(mergeRanges(values, parsed.valid));
+    const parts: string[] = [];
+    if (parsed.valid.length > 0) parts.push(`${parsed.valid.length} added`);
+    if (parsed.duplicates > 0) parts.push(`${parsed.duplicates} repeated`);
+    if (parsed.invalid.length > 0) parts.push(`not added (not an IPv4 address or range): ${parsed.invalid.join(", ")}`);
+    setNote(parts.join("; ") + ". Press Save OU policy to keep them.");
+    setText(parsed.invalid.join("\n"));
+  }
+
+  if (!open) {
+    return (
+      <button type="button" className="btn-secondary" onClick={() => setOpen(true)}>
+        Paste many ranges…
+      </button>
+    );
+  }
+  return (
+    <div style={{ marginTop: 8 }}>
+      <textarea
+        rows={5}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={"10.1.0.0/16\n203.0.113.7\n198.51.100.0/24"}
+        style={{ width: "100%" }}
+      />
+      <div className="form-actions" style={{ marginTop: 6 }}>
+        <button type="button" className="btn-secondary" disabled={!text.trim()} onClick={add}>
+          Add to the list
+        </button>
+        <button type="button" className="btn-secondary" onClick={() => { setOpen(false); setNote(null); setText(""); }}>
+          Close
+        </button>
+      </div>
+      {note && <p className="hint">{note}</p>}
+    </div>
   );
 }
 

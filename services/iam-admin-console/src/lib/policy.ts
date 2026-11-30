@@ -29,6 +29,8 @@ export interface Policy {
   lockoutThreshold: number | null;
   lockoutDurationMinutes: number | null;
   lockoutPermanent: boolean | null;
+  /** Tenant scope only: combine a user's IP-only groups in the sign-in IP check. Off by default. */
+  multiGroupIpEnabled?: boolean;
   updatedAt: string;
 }
 
@@ -56,6 +58,9 @@ export interface PutPolicyRequest {
   lockoutThreshold?: number | null;
   lockoutDurationMinutes?: number | null;
   lockoutPermanent?: boolean | null;
+  /** Leave out to keep the stored value; a change needs multiGroupIpReason. */
+  multiGroupIpEnabled?: boolean;
+  multiGroupIpReason?: string;
 }
 
 /** Platform defaults, mirroring iam-policy-svc's SecuritySettingsResponse. */
@@ -81,4 +86,41 @@ export async function getPolicy(
 
 export async function putPolicy(request: PutPolicyRequest, sessionToken: string): Promise<Policy> {
   return http.put<Policy>(`${config.policySvcUrl}/api/v1/policies`, request, { sessionToken });
+}
+
+/**
+ * Turns the multi-group IP switch on or off. The policy endpoint replaces the whole tenant policy, so this re-sends what is stored
+ * (fetched just now, not from a stale form) with only the switch changed.
+ */
+export async function setMultiGroupIp(tenantId: string, enabled: boolean, reason: string, sessionToken: string): Promise<Policy> {
+  const p = await getPolicy(tenantId, "TENANT", undefined, sessionToken);
+  return putPolicy(
+    {
+      tenantId,
+      scope: "TENANT",
+      allowedCountries: p?.allowedCountries ?? null,
+      allowedCountriesHardCap: p?.allowedCountriesHardCap ?? false,
+      blockedCountries: p?.blockedCountries ?? null,
+      blockedCountriesHardCap: p?.blockedCountriesHardCap ?? false,
+      allowedCidrs: p?.allowedCidrs ?? null,
+      allowedCidrsHardCap: p?.allowedCidrsHardCap ?? false,
+      blockedCidrs: p?.blockedCidrs ?? null,
+      blockedCidrsHardCap: p?.blockedCidrsHardCap ?? false,
+      mfaRequired: p?.mfaRequired ?? null,
+      mfaRequiredHardCap: p?.mfaRequiredHardCap ?? false,
+      totpReenrollEveryLogin: p?.totpReenrollEveryLogin ?? null,
+      totpReenrollEveryLoginHardCap: p?.totpReenrollEveryLoginHardCap ?? false,
+      passwordMinLength: p?.passwordMinLength ?? null,
+      passwordRequireUppercase: p?.passwordRequireUppercase ?? null,
+      passwordRequireLowercase: p?.passwordRequireLowercase ?? null,
+      passwordRequireDigit: p?.passwordRequireDigit ?? null,
+      passwordRequireSymbol: p?.passwordRequireSymbol ?? null,
+      lockoutThreshold: p?.lockoutThreshold ?? null,
+      lockoutDurationMinutes: p?.lockoutDurationMinutes ?? null,
+      lockoutPermanent: p?.lockoutPermanent ?? null,
+      multiGroupIpEnabled: enabled,
+      multiGroupIpReason: reason,
+    },
+    sessionToken,
+  );
 }

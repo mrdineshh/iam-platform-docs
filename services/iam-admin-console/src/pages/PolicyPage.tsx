@@ -4,12 +4,13 @@ import {
   DEFAULT_MIN_PASSWORD_LENGTH,
   getPolicy,
   putPolicy,
+  setMultiGroupIp,
   type Policy,
 } from "@/lib/policy";
 import { loadSession } from "@/lib/session";
 import { UpstreamError } from "@/lib/http";
 import { Alert, PageHeader, PendingLabel, SkeletonRows } from "@/components/ui";
-import { useToast } from "@/components/feedback";
+import { useConfirmReason, useToast } from "@/components/feedback";
 
 type TriState = "" | "true" | "false";
 
@@ -20,6 +21,9 @@ type TriState = "" | "true" | "false";
  * field the engine stores at TENANT scope is loaded here and sent back.
  */
 export function PolicyPage() {
+  const confirmReason = useConfirmReason();
+  const [multiGroupIp, setMultiGroupIpState] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const session = loadSession()!;
   const toast = useToast();
   const [loading, setLoading] = useState(true);
@@ -86,7 +90,10 @@ export function PolicyPage() {
         // No policy stored yet at TENANT scope is a normal state (fresh
         // tenant): the form just starts at the platform defaults.
         const policy = await getPolicy(session.tenantId, "TENANT", undefined, session.token);
-        if (policy) load(policy);
+        if (policy) {
+          load(policy);
+          setMultiGroupIpState(policy.multiGroupIpEnabled === true);
+        }
       } catch (err) {
         setError(errorMessage(err));
       } finally {
@@ -95,6 +102,31 @@ export function PolicyPage() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Several IP groups per user (docs/specs/multi-group-ip-SPEC.md). Off by default; with it off everything works exactly as before.
+  async function toggleMultiGroupIp() {
+    const turnOn = !multiGroupIp;
+    const reason = await confirmReason({
+      title: turnOn ? "Turn on several IP groups per user?" : "Turn off several IP groups per user?",
+      message: turnOn
+        ? "A user in several IP-only OUs can sign in from any of their OUs' allowed networks, and is refused from any network that one of their OUs blocks. OU network rules are also checked again while people are signed in, so a session can end if someone moves to a blocked network."
+        : "Sign-in goes back to using only each user's own OU. People's IP-only memberships are kept but not used.",
+      confirmLabel: turnOn ? "Turn on" : "Turn off",
+      danger: !turnOn,
+    });
+    if (!reason) return;
+    setSwitching(true);
+    setError(null);
+    try {
+      const saved = await setMultiGroupIp(session.tenantId, turnOn, reason, session.token);
+      setMultiGroupIpState(saved.multiGroupIpEnabled === true);
+      toast.success(turnOn ? "Several IP groups per user is on." : "Several IP groups per user is off.");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSwitching(false);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -164,6 +196,20 @@ export function PolicyPage() {
       />
 
       {error && <Alert kind="error">{error}</Alert>}
+
+      {!loading && (
+        <Section
+          title="Several IP groups per user"
+          description="Lets one person belong to several IP-only OUs (for example one per branch). They can sign in from any of those OUs' networks, and a block in any of them refuses the sign-in. Off by default."
+        >
+          <p>
+            Status: <strong>{multiGroupIp ? "On" : "Off"}</strong>
+          </p>
+          <button type="button" className={multiGroupIp ? "btn-secondary" : ""} disabled={switching} onClick={() => void toggleMultiGroupIp()}>
+            <PendingLabel pending={switching} idle={multiGroupIp ? "Turn off" : "Turn on"} busy="Saving…" />
+          </button>
+        </Section>
+      )}
 
       {loading ? (
         <SkeletonRows rows={5} />
