@@ -180,3 +180,19 @@ the BRD at the time; BRD Section 5.5 (FR-5.1..5.13) is the source of truth.
   releases; revisit (object storage, a CDN) if releases become frequent or large. The agent does not care where bytes come from.
 - **OQ-38 -- One release stream for all tenants.** Releases are not per tenant (`iam_agent_releases` has no tenant column). A tenant that
   wants to stay on an older version has no control today; `PILOT`/`DRAFT` states exist but are not yet targeted at specific devices.
+
+## Multi-group IP restriction (docs/specs/multi-group-ip-SPEC.md), raised 2026-11-30
+
+- **OQ-39 -- Continuous enforcement (the PEP) never applies group (OU) IP rules today.** `iam-enforcement-svc` calls `/evaluate` with the tenant and user only
+  (no OU), so a group's allowed/blocked ranges are checked at sign-in but not on later requests; only tenant and per-user lists are. The multi-group feature needs the
+  group rules enforced continuously (AP-2). Proposed: send the primary OU and the extra IP-only groups when the tenant's switch is on. Consequence to confirm: a tenant
+  that already has group IP rules and switches the feature on will start having sessions ended mid-flight on blocked networks. **Needs the owner's confirmation before it is built.**
+- **OQ-40 -- What does an EMPTY allowed list mean on a group?** Treated as "no opinion" in the spec (adds nothing to the union). The alternative, "empty = block everyone",
+  would make a half-configured group lock its members out. Confirm.
+- **OQ-41 -- Regional (scoped) admins are NOT part of this build.** Owner's decision 2026-11-30: a branch/regional admin who sees only their own groups (FR-7.2, FR-7.4) is
+  a separate, larger feature (estimated 3-4 sessions). Until it exists every admin of a tenant sees and changes every group.
+- **OQ-42 -- "Only an admin can unlock" for wrong authenticator (2FA) codes is not part of this build.** The password lockout already supports "locked until an admin
+  unlocks" (Access policy, off by default). The 2FA lockout is separate: 5 wrong codes lock the device for 5 minutes and it unlocks by itself (iam-device-svc). Changing it
+  is a different change.
+- **OQ-43 -- Rolling a service back needs the database undo script first.** Flyway will not start an older image on a database that holds a newer migration, and the
+  currently running images (tagged `stable-before-multigroup-ip`) have no ignore setting. Each new migration therefore ships with a tested undo script (spec Section 7).
