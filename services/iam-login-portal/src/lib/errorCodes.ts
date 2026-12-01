@@ -34,7 +34,7 @@ export function denialMessage(errorCode: string | undefined, fallback: string): 
     case "APP_ACCESS_DENIED":
       return "You don't have access to this app. Ask your administrator to add you to a group that includes it.";
     case "ACCOUNT_LOCKED":
-      return "This account is locked after too many failed sign-in attempts. Try again later, or ask your administrator to unlock it.";
+      return "Your account is locked because of too many failed sign-in attempts. Ask your administrator to unlock it.";
     case "LOCATION_UNVERIFIED":
       return "We couldn't verify your location. Please try again.";
     case "POLICY_UNAVAILABLE":

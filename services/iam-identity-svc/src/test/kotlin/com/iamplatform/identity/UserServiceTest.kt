@@ -391,15 +391,42 @@ class UserServiceTest {
     }
 
     @Test
-    fun `a wrong guess on an already locked account is not counted and answers like any wrong password`() {
+    fun `a wrong guess on an already locked account is not counted and says the account is locked`() {
         val user = userWith(lockedUntil = now.plusSeconds(600))
         whenever(passwordService.matches("wrong", "stored-hash")).thenReturn(false)
 
         val result = wrongPassword()
 
         assertFalse(result.valid)
-        assertFalse(result.locked)
+        assertTrue(result.locked)
         verify(repository, never()).incrementFailedAttempts(user.id)
+    }
+
+    @Test
+    fun `the wrong password that reaches the threshold already answers locked`() {
+        val user = userWith(attempts = 2)
+        whenever(passwordService.matches("wrong", "stored-hash")).thenReturn(false)
+        whenever(policyClient.securitySettings(tenantId)).thenReturn(settings(lockoutThreshold = 3, lockoutPermanent = true))
+        whenever(repository.incrementFailedAttempts(user.id)).thenAnswer { user.failedLoginAttempts = 3; 1 }
+
+        val result = wrongPassword()
+
+        assertFalse(result.valid)
+        assertTrue(result.locked)
+        assertTrue(result.permanentlyLocked)
+    }
+
+    @Test
+    fun `a wrong password below the threshold still answers like any wrong password`() {
+        val user = userWith(attempts = 0)
+        whenever(passwordService.matches("wrong", "stored-hash")).thenReturn(false)
+        whenever(policyClient.securitySettings(tenantId)).thenReturn(settings(lockoutThreshold = 3, lockoutPermanent = true))
+        whenever(repository.incrementFailedAttempts(user.id)).thenAnswer { user.failedLoginAttempts = 1; 1 }
+
+        val result = wrongPassword()
+
+        assertFalse(result.valid)
+        assertFalse(result.locked)
     }
 
     @Test

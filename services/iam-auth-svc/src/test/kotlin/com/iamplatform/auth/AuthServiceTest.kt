@@ -13,6 +13,7 @@ import com.iamplatform.auth.client.PolicyClient
 import com.iamplatform.auth.client.PushSendResult
 import com.iamplatform.auth.client.RemoteDeviceStatus
 import com.iamplatform.auth.client.RemotePushResult
+import com.iamplatform.auth.client.RemoteLockState
 import com.iamplatform.auth.client.RemoteUserLookup
 import com.iamplatform.auth.client.RemoteUserRole
 import com.iamplatform.auth.client.RemoteUserStatus
@@ -249,6 +250,22 @@ class AuthServiceTest {
 
         verify(identityClient).recordSignInFailed(userId)
         verify(identityClient, never()).recordSignInSucceeded(any())
+    }
+
+    @Test
+    fun `the wrong code that locks the account answers ACCOUNT_LOCKED`() {
+        val totpRequest = LoginRequest(tenantId, "alice@acme.com", "correct-password", "8.8.8.8", totpCode = "000000")
+        whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
+            .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE))
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyClient.evaluate(tenantId, userId, null, "US", "8.8.8.8")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(deviceClient.verifyTotp(tenantId, userId, "000000"))
+            .thenReturn(TotpVerifyResult(valid = false, status = RemoteDeviceStatus.PENDING))
+        whenever(identityClient.recordSignInFailed(userId)).thenReturn(RemoteLockState(locked = true, permanentlyLocked = true))
+
+        val ex = assertThrows<LoginDeniedException> { service.login(totpRequest) }
+
+        assertEquals(AuthErrorCode.ACCOUNT_LOCKED, ex.errorCode)
     }
 
     @Test

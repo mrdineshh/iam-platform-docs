@@ -199,18 +199,16 @@ class UserService(
             // way to a wrong guess: lock state is revealed only to someone who
             // already knows the password (below). Guesses against a locked
             // account are not counted, so a lock can't be extended by an attacker.
-            if (!lockedNow) recordFailedAttempt(user, now)
+            // Owner's decision 2026-12-01: a locked account is reported as locked even to a wrong password, so the person is told
+            // to ask an administrator instead of seeing "incorrect password" forever. Trade-off accepted: someone guessing emails
+            // can tell that a locked one exists. The attempt that causes the lock is reported as locked too.
+            if (lockedNow) return lockedResponse(user, now)
+            val lockedNowByThis = recordFailedAttempt(user, now)
+            if (lockedNowByThis != null) return lockedResponse(lockedNowByThis, now)
             return VerifyPasswordResponse(valid = false)
         }
 
-        if (lockedNow) {
-            return VerifyPasswordResponse(
-                valid = false,
-                locked = true,
-                lockedUntil = user.lockedUntil?.takeIf { it.isAfter(now) },
-                permanentlyLocked = user.permanentlyLocked,
-            )
-        }
+        if (lockedNow) return lockedResponse(user, now)
 
         // An expired temporary lock is a fresh start. Otherwise a correct password alone does NOT clear the count: a wrong
         // second-factor code also counts as a failed sign-in (recordFailedSignIn), so someone who knows the password cannot keep
@@ -228,18 +226,26 @@ class UserService(
     // reached the failure is still counted and the lock simply engages on the
     // next failed attempt once settings are readable: an outage must neither
     // lock everyone out nor lose the count.
-    private fun recordFailedAttempt(user: UserEntity, now: java.time.Instant) {
-        if (user.role == UserRole.ADMIN) return // administrators are never locked out (see verifyPassword)
+    private fun lockedResponse(user: UserEntity, now: java.time.Instant) = VerifyPasswordResponse(
+        valid = false,
+        locked = true,
+        lockedUntil = user.lockedUntil?.takeIf { it.isAfter(now) },
+        permanentlyLocked = user.permanentlyLocked,
+    )
+
+    /** Counts one failure. Returns the user when THIS failure locked the account, otherwise null. */
+    private fun recordFailedAttempt(user: UserEntity, now: java.time.Instant): UserEntity? {
+        if (user.role == UserRole.ADMIN) return null // administrators are never locked out (see verifyPassword)
         repository.incrementFailedAttempts(user.id)
         val settings = try {
             policyClient.securitySettings(user.tenantId)
         } catch (ex: Exception) {
-            return
+            return null
         }
-        if (settings.lockoutThreshold <= 0) return
+        if (settings.lockoutThreshold <= 0) return null
 
-        val fresh = repository.findById(user.id).orElse(null) ?: return
-        if (fresh.isLockedAt(now) || fresh.failedLoginAttempts < settings.lockoutThreshold) return
+        val fresh = repository.findById(user.id).orElse(null) ?: return null
+        if (fresh.isLockedAt(now) || fresh.failedLoginAttempts < settings.lockoutThreshold) return null
 
         val permanent = settings.lockoutPermanent
         fresh.failedLoginAttempts = 0
@@ -263,6 +269,7 @@ class UserService(
                     "; user=${fresh.id}",
             ),
         )
+        return fresh
     }
 
     /**

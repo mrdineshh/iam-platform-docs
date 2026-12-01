@@ -6,7 +6,7 @@ export function denialMessage(errorCode: string | undefined, fallback: string): 
     case "ACCOUNT_SUSPENDED":
       return "This account has been suspended. Contact your administrator.";
     case "ACCOUNT_LOCKED":
-      return "This account is locked after too many failed sign-in attempts. Try again later, or ask your administrator to unlock it.";
+      return "Your account is locked because of too many failed sign-in attempts. Ask your administrator to unlock it.";
     case "LOCATION_UNVERIFIED":
       return "We couldn't verify your location. Please try again.";
     case "POLICY_UNAVAILABLE":

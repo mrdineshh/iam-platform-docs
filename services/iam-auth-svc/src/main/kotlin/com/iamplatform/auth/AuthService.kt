@@ -133,7 +133,15 @@ class AuthService(
             if (mfaDenial != null) {
                 // A wrong code counts towards the account lockout, exactly like a wrong password (FR-3.5). Best effort: a failure to
                 // record it never changes the answer, which is already a refusal.
-                if (mfaDenial.second == AuthErrorCode.TOTP_INVALID) runCatching { identityClient.recordSignInFailed(userId) }
+                val lockedByThis = mfaDenial.second == AuthErrorCode.TOTP_INVALID &&
+                    runCatching { identityClient.recordSignInFailed(userId).locked }.getOrDefault(false)
+                if (lockedByThis) {
+                    audit(
+                        request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
+                        "invalid second factor code; account locked", request.sourceIp, geo = country, policyScopeApplied = decision.scope,
+                    )
+                    throw LoginDeniedException("account locked", AuthErrorCode.ACCOUNT_LOCKED)
+                }
                 audit(
                     request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
                     mfaDenial.first, request.sourceIp, geo = country, policyScopeApplied = decision.scope,
