@@ -2679,3 +2679,17 @@ any login work itself.
   and the console warns when only the platform password changed. A Google failure never undoes the platform change. Tests: tenant UserLifecycleControllerTest 22.
   Found: the deploy script ships only the named service folders, so a change to `iam-service-kit` does not reach the VM; the 204-no-body PATCH therefore lives in
   `IdentityClient` instead of the kit. Console: a tenant logo (Branding page URL) shows in the sidebar and a larger one on the sign-in page.
+- **2026-12-02 -- Console-managed allowed email domains for the endpoint agent (agent 0.3.6, server and console). Tier 2.**
+  Owner's reason: with many customers each needing different domains, a fixed installer list (one MSI per change) does not scale.
+  Spec `docs/specs/console-allowed-domains-SPEC.md`. Server (tenant-svc V17): `tenant_browser_controls.allowed_identity_domains` (NULL = not managed
+  from the console, '' = managed and empty, list = managed), endpoints `PUT /api/v1/endpoint/allowed-domains` and `POST .../reset` with a required
+  reason and admin-actor audit (`tenant.allowed_domains.changed` / `.reset_to_installer`), strict domain rules (same as the agent's), and a third,
+  separately signed block in the device policy (only for tenants that manage a list, so everyone else is byte-for-byte unchanged). Console: an
+  "Allowed email domains" card on Endpoint Security. Agent 0.3.6: verifies the block (tenant/device/policy bound, domains well formed), the console
+  list replaces the installer list and survives restarts, an empty managed list switches the restriction off by removing ONLY registry values it wrote
+  and only while unchanged (OQ-46), a bad block is ignored and reported once. Decisions taken as proposed: console list wins when set (D2); empty
+  list = restriction off (D3, OQ-45 still open for the owner). Tests: tenant 302, agent 211, console domain parser 6. Verified on the demo server:
+  migration V17 applied, endpoint refuses a fake session. NOT yet done: installing 0.3.6 on a real laptop and publishing the signed release (needs the
+  operator's agent-release key); until then no laptop reads the list. Rollback: tag `stable-before-allowed-domains` (server) and
+  `stable-agent-before-allowed-domains` (agent source), tagged server images, Cloud SQL backup, tested undo `docs/rollback/tenant-V17-undo.sql`;
+  the agent never accepts an older release (OQ-35), so a bad agent release is fixed by publishing a newer one.
