@@ -200,3 +200,16 @@ the BRD at the time; BRD Section 5.5 (FR-5.1..5.13) is the source of truth.
   same user in the same country, so a user who moves to a different network in the same country can keep the earlier decision for up to 30 seconds. This was
   already true for tenant and per-user IP lists; it now also applies to group lists. Adding the IP to the cache key would make a move take effect at once, at the
   cost of more policy calls. Not changed in this build; confirm whether 30 seconds is acceptable.
+
+## Console-managed allowed email domains (docs/specs/console-allowed-domains-SPEC.md), raised 2026-12-02
+
+- **OQ-45 -- An empty console list switches the browser restriction OFF.** Following the agent's existing rule (empty list = feature off). An administrator
+  who clears the list by mistake opens Chrome/Edge sign-in to any account. Mitigation in the spec: a separate danger confirmation and a reason. Alternative:
+  require at least one domain and keep "off" for the installer only. **Confirm which the owner wants.**
+- **OQ-46 -- Removing only what the agent wrote.** To switch the restriction off or hand back to the installer list safely, the agent must remember which registry
+  values it wrote, so it never deletes values set by an organization's own Group Policy. If that record is lost (reinstall, reset) the agent will not remove
+  anything and the restriction stays until an administrator clears it on the laptop. Acceptable?
+- **OQ-47 -- Only the newest agent reads the list.** Laptops on older agents ignore the console list and keep their installer list; the console shows how many.
+  There is no way to force an update faster than the existing signed-update channel.
+- **OQ-48 -- Windows only.** The agent applies browser policy through the Windows registry. macOS and Linux agents (not built yet) would use managed-preference and
+  policy-file equivalents; the signed block is platform-neutral.
