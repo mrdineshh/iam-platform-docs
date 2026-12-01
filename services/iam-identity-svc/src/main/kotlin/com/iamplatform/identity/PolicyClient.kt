@@ -19,6 +19,7 @@ data class SecuritySettings(
     val lockoutThreshold: Int,
     val lockoutDurationMinutes: Int,
     val lockoutPermanent: Boolean,
+    val multiGroupIpEnabled: Boolean = false,
 )
 
 /**

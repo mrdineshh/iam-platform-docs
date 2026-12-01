@@ -58,8 +58,6 @@ class IpGroupAdminController(
     private val groupClient: GroupClient,
     private val identityClient: IdentityClient,
     private val adminAccessGuard: AdminAccessGuard,
-    private val oidcClientGroupRepository: OidcClientGroupRepository,
-    private val samlSpGroupRepository: SamlSpGroupRepository,
     private val auditPublisher: AuditPublisher,
 ) {
     @PatchMapping("/groups/{id}/kind")
@@ -74,12 +72,6 @@ class IpGroupAdminController(
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         val group = requireGroupInTenant(id, tenantId)
         val kind = request.kind!!
-        // App access lives in this service's own database, so only this service can say whether the group still has any.
-        if (kind == "IP_ONLY" &&
-            (oidcClientGroupRepository.findByGroupId(id).isNotEmpty() || samlSpGroupRepository.findByGroupId(id).isNotEmpty())
-        ) {
-            throw IpGroupConflictException("'${group.name}' still gives access to apps; remove its app access before making it IP only")
-        }
         val updated = groupClient.setKind(id, kind)
         if (group.kind != updated.kind) {
             audit(tenantId, admin.userId, "identity.group_kind_changed", "${request.reason!!.trim()} (group='${group.name}'; ${group.kind} -> ${updated.kind})", httpRequest)

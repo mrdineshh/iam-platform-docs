@@ -161,6 +161,14 @@ class MultiGroupIpTest {
         assertFalse(service.evaluate(request).allowed)
     }
 
+    @Test
+    fun `the security settings report the switch, off for a tenant with no policy`() {
+        whenever(repository.findByTenantIdAndScopeAndScopeId(tenantId, PolicyScope.TENANT, tenantId)).thenReturn(null)
+        assertFalse(service.securitySettings(tenantId).multiGroupIpEnabled)
+        storeTenant(switchOn = true)
+        assertTrue(service.securitySettings(tenantId).multiGroupIpEnabled)
+    }
+
     // ---- service: changing the switch
 
     private fun put(on: Boolean?, reason: String? = null, scope: PolicyScope = PolicyScope.TENANT, actor: String? = "admin-1") =

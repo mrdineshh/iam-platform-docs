@@ -462,8 +462,8 @@ function GroupCard({
     const reason = await confirmReason({
       title: toIpOnly ? `Make "${group.name}" an IP-only OU?` : `Make "${group.name}" a normal OU?`,
       message: toIpOnly
-        ? "An IP-only OU decides which networks its members can sign in from and gives no app access. It cannot be anyone's main OU, and it must have no app access and no main-OU members first."
-        : "It will give app access again and can be someone's main OU. It must have no IP-only members first.",
+        ? "A person can be in several IP-only OUs. They can sign in from any of their OUs' allowed networks, and get the apps of all their OUs. An IP-only OU cannot be anyone's main OU, so it must have no main-OU members first."
+        : "It becomes an ordinary OU: one per person, and it can be their main OU. It must have no IP-only members first.",
       confirmLabel: toIpOnly ? "Make IP only" : "Make normal",
     });
     if (!reason) return;
@@ -542,7 +542,7 @@ function GroupCard({
           <button
             type="button"
             className="btn-secondary btn-sm"
-            title={ipOnly ? "Give this OU app access again" : "Make this OU decide sign-in networks only"}
+            title={ipOnly ? "Make this an ordinary OU (one per person)" : "Let a person be in several of these OUs, for example one per branch"}
             onClick={() => void changeKind()}
           >
             {ipOnly ? "Make normal OU" : "Make IP only"}
@@ -565,12 +565,12 @@ function GroupCard({
 
       {ipOnly && (
         <p className="hint" style={{ marginTop: 0 }}>
-          This is an IP-only OU: it decides which networks its members can sign in from and gives no app access. Members keep their
-          apps from their own main OU. It only takes effect when "Several IP groups per user" is on in Access policy.
+          This is an IP-only OU: a person can be in several of them (for example one per branch). Its members can sign in only from its
+          allowed networks, and they get the apps ticked below, combined with the apps of their other OUs. It only takes effect when
+          "Several IP groups per user" is on in Access policy.
         </p>
       )}
 
-      {!ipOnly && (
       <div className="group-card__section" style={{ marginTop: 0, paddingTop: 0, borderTop: "none" }}>
         <h4 className="group-card__section-title">Apps this OU can open</h4>
         {appError && <Alert kind="error">{appError}</Alert>}
@@ -595,7 +595,6 @@ function GroupCard({
           </div>
         )}
       </div>
-      )}
 
       <div className="group-card__section">
         <h4 className="group-card__section-title">Sign-in policy</h4>

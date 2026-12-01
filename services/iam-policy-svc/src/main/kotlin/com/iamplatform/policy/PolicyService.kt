@@ -143,6 +143,7 @@ class PolicyService(
             lockoutThreshold = tenant?.lockoutThreshold ?: 0,
             lockoutDurationMinutes = tenant?.lockoutDurationMinutes ?: SecuritySettingsResponse.DEFAULT_LOCKOUT_MINUTES,
             lockoutPermanent = tenant?.lockoutPermanent ?: false,
+            multiGroupIpEnabled = tenant?.multiGroupIpEnabled ?: false,
         )
     }
 

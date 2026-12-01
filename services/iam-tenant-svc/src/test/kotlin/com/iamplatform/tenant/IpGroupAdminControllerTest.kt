@@ -22,11 +22,9 @@ class IpGroupAdminControllerTest {
     private val groupClient = mock<GroupClient>()
     private val identityClient = mock<IdentityClient>()
     private val guard = mock<AdminAccessGuard>()
-    private val oidcGroups = mock<OidcClientGroupRepository>()
-    private val samlGroups = mock<SamlSpGroupRepository>()
     private val audit = mock<AuditPublisher>()
     private val httpRequest = mock<HttpServletRequest>()
-    private val controller = IpGroupAdminController(groupClient, identityClient, guard, oidcGroups, samlGroups, audit)
+    private val controller = IpGroupAdminController(groupClient, identityClient, guard, audit)
 
     private val tenantId = UUID.randomUUID()
     private val adminId = UUID.randomUUID()
@@ -100,24 +98,10 @@ class IpGroupAdminControllerTest {
     }
 
     @Test
-    fun `a group that still gives app access cannot become IP only`() {
-        admin()
-        val standard = chennai.copy(kind = "STANDARD")
-        whenever(groupClient.listGroups(tenantId)).thenReturn(listOf(standard))
-        whenever(oidcGroups.findByGroupId(standard.id)).thenReturn(listOf(OidcClientGroupEntity(UUID.randomUUID(), UUID.randomUUID(), standard.id)))
-        assertThrows<IpGroupConflictException> {
-            controller.setKind(standard.id, tenantId, SetGroupKindAdminRequest("IP_ONLY", "r"), "tok", httpRequest)
-        }
-        verify(groupClient, never()).setKind(any(), any())
-    }
-
-    @Test
     fun `changing a group's kind is audited, and asking for the kind it already has is not`() {
         admin()
         val standard = chennai.copy(kind = "STANDARD")
         whenever(groupClient.listGroups(tenantId)).thenReturn(listOf(standard))
-        whenever(oidcGroups.findByGroupId(standard.id)).thenReturn(emptyList())
-        whenever(samlGroups.findByGroupId(standard.id)).thenReturn(emptyList())
         whenever(groupClient.setKind(standard.id, "IP_ONLY")).thenReturn(chennai.copy(id = standard.id, kind = "IP_ONLY"))
         controller.setKind(standard.id, tenantId, SetGroupKindAdminRequest("IP_ONLY", "branch group"), "tok", httpRequest)
         val captor = argumentCaptor<AuditEvent>()

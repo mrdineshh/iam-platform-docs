@@ -19,7 +19,8 @@ class IpGroupServiceTest {
     private val groups = mock<GroupRepository>()
     private val users = mock<UserRepository>()
     private val memberships = mock<UserIpGroupRepository>()
-    private val service = IpGroupService(groups, users, memberships)
+    private val policyClient = mock<PolicyClient>()
+    private val service = IpGroupService(groups, users, memberships, policyClient)
 
     private val tenantId = UUID.randomUUID()
     private val userId = UUID.randomUUID()
@@ -182,5 +183,36 @@ class IpGroupServiceTest {
         assertEquals(setOf(a, b), byUser.getValue(u1).toSet())
         assertEquals(listOf(a), byUser.getValue(u2))
         verify(memberships, times(1)).findByTenantId(tenantId)
+    }
+
+    // ---- the switch decides whether a user's IP-only groups count outside the admin screens
+
+    private fun settings(on: Boolean) = SecuritySettings(8, false, false, false, false, 0, 15, false, multiGroupIpEnabled = on)
+
+    @Test
+    fun `with the switch off the rest of the platform sees no IP-only groups`() {
+        val g = UUID.randomUUID()
+        whenever(memberships.findByUserId(userId)).thenReturn(listOf(UserIpGroupEntity(UUID.randomUUID(), tenantId, userId, g)))
+        whenever(policyClient.securitySettings(tenantId)).thenReturn(settings(on = false))
+        assertEquals(emptyList(), service.effectiveIdsFor(userId, tenantId))
+        // the admin screens still see them
+        assertEquals(listOf(g), service.idsFor(userId))
+    }
+
+    @Test
+    fun `with the switch on the groups are reported`() {
+        val g = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        whenever(memberships.findByUserId(userId)).thenReturn(listOf(UserIpGroupEntity(UUID.randomUUID(), tenantId, userId, g)))
+        whenever(policyClient.securitySettings(other)).thenReturn(settings(on = true))
+        assertEquals(listOf(g), service.effectiveIdsFor(userId, other))
+    }
+
+    @Test
+    fun `if the switch cannot be read the answer is none, never more access`() {
+        val t = UUID.randomUUID()
+        whenever(memberships.findByUserId(userId)).thenReturn(listOf(UserIpGroupEntity(UUID.randomUUID(), t, userId, UUID.randomUUID())))
+        whenever(policyClient.securitySettings(t)).thenThrow(RuntimeException("policy-svc down"))
+        assertEquals(emptyList(), service.effectiveIdsFor(userId, t))
     }
 }

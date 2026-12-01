@@ -51,12 +51,10 @@ class MyAppsController(
         val (clients, sps) = if (user.role == RemoteUserRole.ADMIN) {
             oidcClientService.listClients(tenantId) to samlSpService.listSamlSps(tenantId)
         } else {
-            val groupId = user.groupId
-            if (groupId == null) {
-                emptyList<OidcClientEntity>() to emptyList<SamlSpEntity>()
-            } else {
-                oidcClientService.listClientsForGroup(groupId) to samlSpService.listSamlSpsForGroup(groupId)
-            }
+            // Main group plus IP-only groups (reported only while the tenant's multi-group IP switch is on); apps are combined.
+            val groupIds = (listOfNotNull(user.groupId) + user.ipGroupIds).distinct()
+            groupIds.flatMap { oidcClientService.listClientsForGroup(it) }.distinctBy { it.id } to
+                groupIds.flatMap { samlSpService.listSamlSpsForGroup(it) }.distinctBy { it.id }
         }
 
         val tiles = clients.filter { !it.launchUrl.isNullOrBlank() }.map { MyAppTile(it.id, it.name, it.launchUrl!!, "OIDC") } +

@@ -14,8 +14,8 @@ data class AppAccessResponse(val allowed: Boolean, val reason: String? = null)
 /**
  * Whether a user may sign in to a connected app. Same rule as the "My Apps"
  * launchpad (MyAppsController): an ADMIN may open every app of their tenant;
- * anyone else only apps assigned to their own group; a user with no group, or
- * an app with no groups, means no access. Kept in one place so "what you see"
+ * anyone else only apps assigned to one of their groups (their main group, plus their IP-only groups while the
+ * multi-group IP switch is on); a user with no group, or an app with no groups, means no access. Kept in one place so "what you see"
  * and "what you can sign in to" can never disagree.
  */
 @Service
@@ -25,7 +25,9 @@ class AppAccessService(
     private val oidcClientGroups: OidcClientGroupRepository,
     private val samlSpGroups: SamlSpGroupRepository,
 ) {
-    fun check(sessionTenantId: UUID, role: RemoteUserRole, groupId: UUID?, appKind: String, appId: UUID): AppAccessResponse {
+    fun check(
+        sessionTenantId: UUID, role: RemoteUserRole, groupId: UUID?, appKind: String, appId: UUID, ipGroupIds: List<UUID> = emptyList(),
+    ): AppAccessResponse {
         val kind = appKind.lowercase()
         val appTenantId = when (kind) {
             "oidc" -> oidcClients.findById(appId).map { it.tenantId }.orElse(null)
@@ -35,13 +37,15 @@ class AppAccessService(
 
         if (appTenantId != sessionTenantId) return AppAccessResponse(false, "app belongs to another organization")
         if (role == RemoteUserRole.ADMIN) return AppAccessResponse(true)
-        if (groupId == null) return AppAccessResponse(false, "you are not in a group that has access to this app")
+        // The user's main group plus their IP-only groups (those are reported only while the tenant switched multi-group IP on).
+        val userGroups = listOfNotNull(groupId) + ipGroupIds
+        if (userGroups.isEmpty()) return AppAccessResponse(false, "you are not in a group that has access to this app")
 
         val allowedGroups = when (kind) {
             "oidc" -> oidcClientGroups.findByOidcClientId(appId).map { it.groupId }
             else -> samlSpGroups.findBySamlSpId(appId).map { it.groupId }
         }
-        return if (groupId in allowedGroups) {
+        return if (userGroups.any { it in allowedGroups }) {
             AppAccessResponse(true)
         } else {
             AppAccessResponse(false, "your group does not have access to this app")
@@ -74,7 +78,7 @@ class AppAccessController(
         val session = adminAccessGuard.requireValidSession(sessionToken)
         val user = identityClient.findUser(session.userId)
             ?: return ResponseEntity.ok(AppAccessResponse(false, "user no longer exists"))
-        val access = appAccessService.check(session.tenantId, user.role, user.groupId, appKind, appId)
+        val access = appAccessService.check(session.tenantId, user.role, user.groupId, appKind, appId, user.ipGroupIds)
         // Only an otherwise-allowed user is checked further, so a denial never reveals more than it already did.
         val deviceDenial = if (access.allowed) trustedDeviceGate.check(session.tenantId, session.userId, appKind, appId, session.deviceId) else null
         val decision = deviceDenial ?: access

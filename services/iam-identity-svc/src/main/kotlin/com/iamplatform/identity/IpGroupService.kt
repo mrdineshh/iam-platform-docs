@@ -15,8 +15,29 @@ class IpGroupService(
     private val groups: GroupRepository,
     private val users: UserRepository,
     private val memberships: UserIpGroupRepository,
+    private val policyClient: PolicyClient,
 ) {
     fun idsFor(userId: UUID): List<UUID> = memberships.findByUserId(userId).map { it.groupId }.sorted()
+
+    /**
+     * The user's IP-only groups as the REST of the platform may use them (sign-in IP check, continuous enforcement, app access):
+     * empty while the tenant's "several IP groups per user" switch is off, so with it off every service behaves exactly as before.
+     * The admin screens read [idsFor] instead, so memberships can be prepared before the switch is turned on. If the switch cannot
+     * be read the answer is "off" (fewer groups, never more access).
+     */
+    fun effectiveIdsFor(userId: UUID, tenantId: UUID): List<UUID> = if (switchOn(tenantId)) idsFor(userId) else emptyList()
+
+    private val switchCache = java.util.concurrent.ConcurrentHashMap<UUID, Pair<Boolean, Long>>()
+
+    private fun switchOn(tenantId: UUID): Boolean {
+        val now = System.currentTimeMillis()
+        switchCache[tenantId]?.let { (on, at) -> if (now - at < SWITCH_CACHE_MS) return on }
+        return try {
+            policyClient.securitySettings(tenantId).multiGroupIpEnabled.also { switchCache[tenantId] = it to now }
+        } catch (ex: Exception) {
+            false
+        }
+    }
 
     /** One query for a whole tenant, so the user list does not ask once per user. */
     fun idsByUser(tenantId: UUID): Map<UUID, List<UUID>> =
@@ -104,5 +125,6 @@ class IpGroupService(
         const val MAX_GROUPS_PER_USER = 50
         const val MAX_BULK = 500
         const val MAX_EMAIL = 320
+        const val SWITCH_CACHE_MS = 15_000L
     }
 }

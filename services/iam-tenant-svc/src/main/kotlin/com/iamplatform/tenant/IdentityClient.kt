@@ -22,6 +22,8 @@ data class RemoteUser(
     val email: String? = null,
     val displayName: String? = null,
     val status: RemoteUserStatus? = null,
+    // The user's IP-only groups, reported only while the tenant's multi-group IP switch is on. They give app access too.
+    val ipGroupIds: List<UUID> = emptyList(),
 )
 
 data class RemoteUserListEntry(

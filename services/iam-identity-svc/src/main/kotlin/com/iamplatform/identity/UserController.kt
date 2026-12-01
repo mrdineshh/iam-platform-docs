@@ -42,12 +42,12 @@ class UserController(
     @PostMapping("/lookup")
     fun lookup(@Valid @RequestBody request: UserLookupRequest): ResponseEntity<UserLookupResponse> =
         userService.lookup(request.tenantId!!, request.email)
-            ?.let { ResponseEntity.ok(it.copy(ipGroupIds = ipGroupService.idsFor(it.id))) }
+            ?.let { ResponseEntity.ok(it.copy(ipGroupIds = ipGroupService.effectiveIdsFor(it.id, request.tenantId!!))) }
             ?: ResponseEntity.notFound().build()
 
     @GetMapping("/{id}")
     fun getUser(@PathVariable id: UUID): ResponseEntity<UserResponse> =
-        ResponseEntity.ok(userService.getUser(id).toResponse().copy(ipGroupIds = ipGroupService.idsFor(id)))
+        ResponseEntity.ok(userService.getUser(id).let { it.toResponse().copy(ipGroupIds = ipGroupService.effectiveIdsFor(it.id, it.tenantId)) })
 
     @PatchMapping("/{id}/status")
     fun updateStatus(
@@ -120,7 +120,7 @@ class UserController(
     fun verifyPassword(@Valid @RequestBody request: VerifyPasswordRequest): ResponseEntity<VerifyPasswordResponse> =
         ResponseEntity.ok(
             userService.verifyPassword(request).let { r ->
-                if (r.valid && r.userId != null) r.copy(ipGroupIds = ipGroupService.idsFor(r.userId)) else r
+                if (r.valid && r.userId != null) r.copy(ipGroupIds = ipGroupService.effectiveIdsFor(r.userId, request.tenantId)) else r
             },
         )
 }

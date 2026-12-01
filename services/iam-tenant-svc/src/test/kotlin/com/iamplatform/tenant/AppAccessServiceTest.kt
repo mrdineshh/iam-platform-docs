@@ -84,4 +84,28 @@ class AppAccessServiceTest {
     fun `the app type is matched case-insensitively`() {
         assertTrue(service.check(tenantId, RemoteUserRole.USER, group1, "OIDC", pulseId).allowed)
     }
+
+    @Test
+    fun `a user in no main group but in an IP-only group that has the app can open it`() {
+        val ipGroup = UUID.randomUUID()
+        whenever(oidcGroups.findByOidcClientId(pulseId)).thenReturn(listOf(OidcClientGroupEntity(UUID.randomUUID(), pulseId, ipGroup)))
+        assertTrue(service.check(tenantId, RemoteUserRole.USER, null, "oidc", pulseId, listOf(ipGroup)).allowed)
+    }
+
+    @Test
+    fun `apps from the main group and from IP-only groups are combined`() {
+        val ipGroup = UUID.randomUUID()
+        whenever(oidcGroups.findByOidcClientId(pulseId)).thenReturn(listOf(OidcClientGroupEntity(UUID.randomUUID(), pulseId, group1)))
+        whenever(samlGroups.findBySamlSpId(googleId)).thenReturn(listOf(SamlSpGroupEntity(UUID.randomUUID(), googleId, ipGroup)))
+        assertTrue(service.check(tenantId, RemoteUserRole.USER, group1, "oidc", pulseId, listOf(ipGroup)).allowed)
+        assertTrue(service.check(tenantId, RemoteUserRole.USER, group1, "saml", googleId, listOf(ipGroup)).allowed)
+    }
+
+    @Test
+    fun `with no IP-only groups reported the answer is exactly what it was`() {
+        val ipGroup = UUID.randomUUID()
+        whenever(samlGroups.findBySamlSpId(googleId)).thenReturn(listOf(SamlSpGroupEntity(UUID.randomUUID(), googleId, ipGroup)))
+        assertFalse(service.check(tenantId, RemoteUserRole.USER, group1, "saml", googleId).allowed)
+        assertFalse(service.check(tenantId, RemoteUserRole.USER, null, "saml", googleId).allowed)
+    }
 }

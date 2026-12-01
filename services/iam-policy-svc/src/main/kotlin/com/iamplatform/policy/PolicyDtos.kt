@@ -153,6 +153,8 @@ data class SecuritySettingsResponse(
     val lockoutThreshold: Int,
     val lockoutDurationMinutes: Int,
     val lockoutPermanent: Boolean,
+    // Multi-group IP switch. The identity service reads it so a user's IP-only groups count (for sign-in and for app access) only when it is on.
+    val multiGroupIpEnabled: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_MIN_LENGTH = 8

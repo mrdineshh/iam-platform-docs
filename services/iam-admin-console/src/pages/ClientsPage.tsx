@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { listClients, type OidcClient } from "@/lib/oidcClients";
 import { listSamlSps, type SamlSp } from "@/lib/samlSps";
 import { getAppGroups, setAllowPendingDevice, setAppGroups, setRequireTrustedDevice, type AppKind } from "@/lib/appGroups";
-import { listGroups, isIpOnly, type Group } from "@/lib/groups";
+import { listGroups, type Group } from "@/lib/groups";
 import { loadSession } from "@/lib/session";
 import { UpstreamError } from "@/lib/http";
 import {
@@ -372,12 +372,12 @@ function AppGroupAssignment({ kind, appId, groups }: { kind: AppKind; appId: str
       )}
       {selected === null ? (
         <p className="hint">Loading…</p>
-      ) : groups.filter((g) => !isIpOnly(g)).length === 0 ? (
+      ) : groups.length === 0 ? (
         <p className="hint">No OUs yet — this app is only visible to admins until you create an OU on the OUs page.</p>
       ) : (
         <>
           <div className="checkbox-list">
-            {groups.filter((g) => !isIpOnly(g)).map((g) => (
+            {groups.map((g) => (
               <label key={g.id} className="checkbox-list__item">
                 <input type="checkbox" checked={selected.has(g.id)} onChange={() => toggle(g.id)} />
                 {g.name}

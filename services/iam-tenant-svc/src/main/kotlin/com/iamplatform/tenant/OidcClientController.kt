@@ -19,7 +19,6 @@ import java.util.UUID
 class OidcClientController(
     private val service: OidcClientService,
     private val adminAccessGuard: AdminAccessGuard,
-    private val ipOnlyGroupGuard: IpOnlyGroupGuard,
 ) {
 
     @PostMapping
@@ -102,7 +101,6 @@ class OidcClientController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<AppGroupsResponse> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
-        ipOnlyGroupGuard.requireNoneIpOnly(tenantId, request.groupIds)
         service.setGroups(id, request.groupIds)
         return ResponseEntity.ok(AppGroupsResponse(request.groupIds))
     }
