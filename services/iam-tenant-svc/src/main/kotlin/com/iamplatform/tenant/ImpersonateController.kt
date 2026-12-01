@@ -58,7 +58,7 @@ class ImpersonateController(
             .map {
                 AdminUserListEntry(
                     it.id, it.email, it.displayName, it.status, it.role, it.groupId,
-                    it.locked, it.lockedUntil, it.permanentlyLocked,
+                    it.locked, it.lockedUntil, it.permanentlyLocked, it.ipGroupIds,
                 )
             }
         return ResponseEntity.ok(users)

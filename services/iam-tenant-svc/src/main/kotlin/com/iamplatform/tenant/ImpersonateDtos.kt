@@ -31,6 +31,8 @@ data class AdminUserListEntry(
     val locked: Boolean = false,
     val lockedUntil: java.time.Instant? = null,
     val permanentlyLocked: Boolean = false,
+    // The user's IP-only groups (multi-group IP), so the console can show and edit them.
+    val ipGroupIds: List<UUID> = emptyList(),
 )
 
 class CannotImpersonateException(message: String) : RuntimeException(message)
