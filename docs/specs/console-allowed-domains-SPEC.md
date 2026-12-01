@@ -64,6 +64,7 @@ field and ignore it (the agent's response type does not reject unknown fields); 
 | Block verified, `managed` = true, non-empty list | Applies that list instead of the installer's, to Chrome and Edge, and re-applies on every start. Does this on the sync loop when the verified list differs from what it last applied. |
 | Block verified, `managed` = true, empty list | Switches the restriction **off**: removes only the registry values this agent itself wrote (it records that it wrote them), never values set by someone else's Group Policy. Logged locally. |
 | Block verified, `managed` = false | Returns to the installer list (applies it; if the installer list is empty, removes only what this agent wrote). |
+| **Block absent after a console list was applied** | The same hand-back: the platform sends no block exactly when the tenant stops managing the list ("Stop managing here"), so an absent block with a remembered console list means "go back to the installer's list". With nothing from the console remembered, nothing changes. |
 | Block present but the signature, tenant, device or expiry check fails | **Ignored.** The previous state stays. Logged as `agent.allowed_domains_rejected`. Never fails open and never takes the rest of the policy down. |
 | Offline / policy expired | The last applied state stays (the browser rules live in the registry). |
 

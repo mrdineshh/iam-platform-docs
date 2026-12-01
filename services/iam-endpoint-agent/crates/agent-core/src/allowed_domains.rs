@@ -96,7 +96,15 @@ impl AllowedDomainsManager {
     /// one). A failure is returned and retried on the next tick.
     pub fn reconcile(&mut self, verdict: &AllowedDomainsVerdict) -> Outcome {
         match verdict {
-            AllowedDomainsVerdict::Absent | AllowedDomainsVerdict::Invalid(_) => Outcome::Nothing,
+            // A block that does not verify is never acted on.
+            AllowedDomainsVerdict::Invalid(_) => Outcome::Nothing,
+            // No block at all: the organization does not (or no longer) manage the list. If THIS agent last wrote a console list, that
+            // list must not stay forever (and must not be re-applied at every start): "Stop managing from the console" is exactly this
+            // answer, and it means "go back to the installer's list". Where nothing from the console was ever written, nothing changes.
+            AllowedDomainsVerdict::Absent => match self.written.as_ref().map(|w| w.source) {
+                Some(Source::Console) => self.hand_back_to_installer(),
+                _ => Outcome::Nothing,
+            },
             AllowedDomainsVerdict::Verified { managed: true, domains } => {
                 let list = clean(domains);
                 if list.is_empty() {
@@ -105,14 +113,17 @@ impl AllowedDomainsManager {
                     self.apply(Source::Console, list)
                 }
             }
-            AllowedDomainsVerdict::Verified { managed: false, .. } => {
-                if self.installer_domains.is_empty() {
-                    self.clear(Source::Installer)
-                } else {
-                    let list = self.installer_domains.clone();
-                    self.apply(Source::Installer, list)
-                }
-            }
+            AllowedDomainsVerdict::Verified { managed: false, .. } => self.hand_back_to_installer(),
+        }
+    }
+
+    /// The installer's list again (or no restriction when the installer had none), taking away only what this agent wrote.
+    fn hand_back_to_installer(&mut self) -> Outcome {
+        if self.installer_domains.is_empty() {
+            self.clear(Source::Installer)
+        } else {
+            let list = self.installer_domains.clone();
+            self.apply(Source::Installer, list)
         }
     }
 
@@ -297,7 +308,7 @@ mod tests {
         let mut m = manager(&reg, &["old.com"], &d);
         m.apply_at_start();
         let before = reg.writes();
-        assert_eq!(m.reconcile(&AllowedDomainsVerdict::Absent), Outcome::Nothing);
+        assert_eq!(m.reconcile(&AllowedDomainsVerdict::Absent), Outcome::Nothing, "nothing from the console was ever written");
         assert_eq!(m.reconcile(&AllowedDomainsVerdict::Invalid("bad signature".into())), Outcome::Nothing);
         assert_eq!(reg.writes(), before);
         assert_eq!(reg.apps().as_deref(), Some("old.com"), "still the installer list: never fails open");
@@ -384,5 +395,54 @@ mod tests {
         let mut m = manager(&reg, &["good.com", "a.com|evil.com"], &d);
         assert_eq!(m.apply_at_start(), Outcome::Applied { source: Source::Installer, domains: 1 });
         assert_eq!(reg.apps().as_deref(), Some("good.com"));
+    }
+
+    #[test]
+    fn when_the_console_stops_managing_the_list_goes_back_to_the_installer_list() {
+        let (reg, d) = (Arc::new(FakeRegistry::default()), dir("n"));
+        let mut m = manager(&reg, &["old.com", "other.org"], &d);
+        m.apply_at_start();
+        m.reconcile(&verified(true, &["only.com"]));
+        assert_eq!(reg.apps().as_deref(), Some("only.com"));
+        // "Stop managing from the console": the platform now sends no block at all
+        assert_eq!(m.reconcile(&AllowedDomainsVerdict::Absent), Outcome::Applied { source: Source::Installer, domains: 2 });
+        assert_eq!(reg.apps().as_deref(), Some("old.com,other.org"));
+        // and it stays that way: another tick without a block changes nothing
+        assert_eq!(m.reconcile(&AllowedDomainsVerdict::Absent), Outcome::Nothing);
+    }
+
+    #[test]
+    fn when_the_console_stops_managing_and_the_installer_had_no_list_what_the_console_wrote_is_removed() {
+        let (reg, d) = (Arc::new(FakeRegistry::default()), dir("o"));
+        let mut m = manager(&reg, &[], &d);
+        m.apply_at_start();
+        m.reconcile(&verified(true, &["only.com"]));
+        assert_eq!(m.reconcile(&AllowedDomainsVerdict::Absent), Outcome::Cleared);
+        assert_eq!(reg.apps(), None);
+    }
+
+    #[test]
+    fn the_console_list_is_not_brought_back_at_the_next_start_once_the_console_stopped_managing() {
+        let (reg, d) = (Arc::new(FakeRegistry::default()), dir("p"));
+        let mut m = manager(&reg, &["old.com"], &d);
+        m.apply_at_start();
+        m.reconcile(&verified(true, &["only.com"]));
+        m.reconcile(&AllowedDomainsVerdict::Absent);
+
+        let reg2 = Arc::new(FakeRegistry::default());
+        let mut again = manager(&reg2, &["old.com"], &d);
+        assert_eq!(again.apply_at_start(), Outcome::Applied { source: Source::Installer, domains: 1 });
+        assert_eq!(reg2.apps().as_deref(), Some("old.com"));
+    }
+
+    #[test]
+    fn a_console_off_is_also_handed_back_when_the_console_stops_managing() {
+        let (reg, d) = (Arc::new(FakeRegistry::default()), dir("q"));
+        let mut m = manager(&reg, &["old.com"], &d);
+        m.apply_at_start();
+        m.reconcile(&verified(true, &[]));
+        assert_eq!(reg.apps(), None);
+        assert_eq!(m.reconcile(&AllowedDomainsVerdict::Absent), Outcome::Applied { source: Source::Installer, domains: 1 });
+        assert_eq!(reg.apps().as_deref(), Some("old.com"));
     }
 }
