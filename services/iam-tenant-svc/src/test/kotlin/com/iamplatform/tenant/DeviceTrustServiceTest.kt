@@ -50,7 +50,8 @@ class DeviceTrustServiceTest {
     private val pkiClient = mock<OpenBaoPkiClient>()
     private val transitClient = mock<OpenBaoTransitClient>()
     private val auditPublisher = mock<AuditPublisher>()
-    private val browserControls = mock<BrowserControlsService>()
+    // A mock answers an empty list for a List return; the real service answers null for "not managed from the console".
+    private val browserControls = mock<BrowserControlsService>().also { whenever(it.allowedIdentityDomains(any())).thenReturn(null) }
 
     private fun newService(enforcePosture: Boolean = false, issueCertificates: Boolean = false, tamperResponse: String = "report") = DeviceTrustService(
         deviceRepository, hardwareRepository, keyRepository, certificateRepository, approvalRepository,
@@ -483,6 +484,47 @@ class DeviceTrustServiceTest {
         whenever(browserControls.isBlockingPersonalMicrosoft(tenantId)).thenReturn(false)
 
         assertEquals(false, service.fetchPolicy(tenantId, deviceId).browserControls?.blockPersonalMicrosoft)
+    }
+
+    @Test
+    fun `a tenant that manages its allowed domains gets them in a third, separately signed block`() {
+        val deviceId = UUID.randomUUID()
+        val device = IamDeviceEntity(deviceId, tenantId, userId, UUID.randomUUID(), ownership = "CORPORATE", lifecycleStatus = "APPROVED")
+        whenever(deviceRepository.findById(deviceId)).thenReturn(Optional.of(device))
+        whenever(policyRepository.findTopByTenantIdOrderByVersionDesc(tenantId)).thenReturn(null)
+        whenever(transitClient.sign(any(), any())).thenReturn("vault:v1:sig-a", "vault:v1:sig-b", "vault:v1:sig-c")
+        whenever(browserControls.isBlockingPersonalMicrosoft(tenantId)).thenReturn(false)
+        whenever(browserControls.allowedIdentityDomains(tenantId)).thenReturn(listOf("demo.econz.net", "econz.net"))
+
+        val response = service.fetchPolicy(tenantId, deviceId)
+
+        val signed = argumentCaptor<ByteArray>()
+        verify(transitClient, org.mockito.kotlin.times(3)).sign(eq("device-policy"), signed.capture())
+        val expected = DevicePolicyCanonical.encodeAllowedDomains(
+            tenantId, deviceId, response.policyId, response.policyVersion, response.issuedAt, response.expiresAt, true, listOf("demo.econz.net", "econz.net"),
+        )
+        assertEquals(expected, String(signed.thirdValue, Charsets.UTF_8))
+        assertEquals(true, response.allowedDomains?.managed)
+        assertEquals(listOf("demo.econz.net", "econz.net"), response.allowedDomains?.domains)
+        assertEquals("vault:v1:sig-c", response.allowedDomains?.signature)
+        // the policy and the browser controls are signed exactly as before
+        assertEquals("vault:v1:sig-a", response.signature)
+        assertEquals("vault:v1:sig-b", response.browserControls?.signature)
+    }
+
+    @Test
+    fun `a tenant that does not manage domains gets no domain block and no extra signature`() {
+        val deviceId = UUID.randomUUID()
+        val device = IamDeviceEntity(deviceId, tenantId, userId, UUID.randomUUID(), ownership = "CORPORATE", lifecycleStatus = "APPROVED")
+        whenever(deviceRepository.findById(deviceId)).thenReturn(Optional.of(device))
+        whenever(policyRepository.findTopByTenantIdOrderByVersionDesc(tenantId)).thenReturn(null)
+        whenever(transitClient.sign(any(), any())).thenReturn("vault:v1:test-signature")
+        whenever(browserControls.allowedIdentityDomains(tenantId)).thenReturn(null)
+
+        val response = service.fetchPolicy(tenantId, deviceId)
+
+        assertEquals(null, response.allowedDomains)
+        verify(transitClient, org.mockito.kotlin.times(2)).sign(eq("device-policy"), any())
     }
 
     @Test

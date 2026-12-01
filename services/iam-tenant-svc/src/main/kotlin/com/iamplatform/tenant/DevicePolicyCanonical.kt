@@ -43,6 +43,27 @@ object DevicePolicyCanonical {
         BROWSER_CONTROLS_FORMAT, tenantId, deviceId, policyId, policyVersion, issuedAt.epochSecond, expiresAt.epochSecond, blockPersonalMicrosoft,
     ).joinToString("|")
 
+    /**
+     * Third, separately signed block (docs/specs/console-allowed-domains-SPEC.md): the email domains the agent lets people sign in to
+     * Chrome and Edge with. Sent only for a tenant that manages the list from the console. Own format tag, so it can never be mistaken
+     * for the policy or the browser controls.
+     */
+    const val ALLOWED_DOMAINS_FORMAT = "iam-allowed-domains-v1"
+
+    fun encodeAllowedDomains(
+        tenantId: UUID,
+        deviceId: UUID,
+        policyId: UUID,
+        policyVersion: Int,
+        issuedAt: Instant,
+        expiresAt: Instant,
+        managed: Boolean,
+        domains: List<String>,
+    ): String = listOf(
+        ALLOWED_DOMAINS_FORMAT, tenantId, deviceId, policyId, policyVersion, issuedAt.epochSecond, expiresAt.epochSecond, managed,
+        domains.sorted().joinToString(","),
+    ).joinToString("|")
+
     /** The order applications are both signed and returned in; callers must use this one ordering. */
     fun ordered(apps: List<DeviceAppPolicyResponse>): List<DeviceAppPolicyResponse> =
         apps.sortedBy { it.applicationId.toString() }

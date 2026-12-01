@@ -40,7 +40,7 @@ only (not starting or ending with a hyphen, ≤ 63 characters), the same rule as
 |---|---|---|---|---|
 | `GET /api/v1/endpoint/browser-controls` (existing) | Also returns the managed list | tenant admin | `{blockPersonalMicrosoft, allowedIdentityDomains: string[] \| null}`; `null` = not managed | |
 | `PUT /api/v1/endpoint/allowed-domains?tenantId` | Set the list (managed, possibly empty) | tenant admin | `{domains: string[], reason}` -> `{allowedIdentityDomains}` | spec 13.2 |
-| `DELETE /api/v1/endpoint/allowed-domains?tenantId` | Stop managing from the console (laptops go back to their installer list) | tenant admin | `{reason}` in the body -> 204 | spec 13.2 |
+| `POST /api/v1/endpoint/allowed-domains/reset?tenantId` | Stop managing from the console (laptops go back to their installer list). POST, not DELETE: the reason travels in the body | tenant admin | `{reason}` -> `{blockPersonalMicrosoft, allowedIdentityDomains: null}` | spec 13.2 |
 | `GET /api/v1/endpoint/devices/{id}/policy` (existing, signed by the platform, called by the agent) | New optional block `allowedDomains` | device signature | `{managed: boolean, domains: string[], signature}`; absent for a tenant that does not manage a list | spec 15.3 |
 
 Every admin call needs a **reason** (400 without one) and the caller must be an admin of that tenant.
