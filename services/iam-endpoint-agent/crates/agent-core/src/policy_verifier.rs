@@ -1,4 +1,4 @@
-use crate::api_client::{BrowserControls, DevicePolicyResponse};
+use crate::api_client::{AllowedDomains, BrowserControls, DevicePolicyResponse};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::DateTime;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -9,6 +9,20 @@ pub const POLICY_FORMAT: &str = "iam-device-policy-v1";
 
 /// Must match `DevicePolicyCanonical.BROWSER_CONTROLS_FORMAT` in iam-tenant-svc exactly.
 pub const BROWSER_CONTROLS_FORMAT: &str = "iam-browser-controls-v1";
+
+/// Must match `DevicePolicyCanonical.ALLOWED_DOMAINS_FORMAT` in iam-tenant-svc exactly.
+pub const ALLOWED_DOMAINS_FORMAT: &str = "iam-allowed-domains-v1";
+
+/// What the agent learned about the policy's separately signed allowed email domains.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AllowedDomainsVerdict {
+    /// The platform sent none (an older platform, or a tenant that does not manage the list). Leave the browsers as they are.
+    Absent,
+    /// Signed by the tenant's key, bound to this tenant, device and policy, and every domain is well formed.
+    Verified { managed: bool, domains: Vec<String> },
+    /// Sent but not trustworthy. Never acted on; the rest of the policy is still good.
+    Invalid(String),
+}
 
 /// What the agent learned about the policy's separately signed browser controls.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,11 +60,15 @@ pub struct VerifiedPolicy {
     issued_at: i64,
     expires_at: i64,
     browser_controls: BrowserControlsVerdict,
+    allowed_domains: AllowedDomainsVerdict,
 }
 
 impl VerifiedPolicy {
     pub fn browser_controls(&self) -> &BrowserControlsVerdict {
         &self.browser_controls
+    }
+    pub fn allowed_domains(&self) -> &AllowedDomainsVerdict {
+        &self.allowed_domains
     }
     pub fn policy(&self) -> &DevicePolicyResponse {
         &self.policy
@@ -110,7 +128,23 @@ pub fn verify_policy(
         }
     };
 
-    Ok(VerifiedPolicy { policy, issued_at, expires_at, browser_controls })
+    // The allowed domains are a third block signed the same way. A bad one is reported and never acted on; it can never switch a
+    // restriction off, because "off" is itself a signed value (managed, empty list).
+    let allowed_domains = match policy.allowed_domains.take() {
+        None => AllowedDomainsVerdict::Absent,
+        Some(AllowedDomains { managed, domains, signature }) => {
+            let text = canonical_allowed_domains_encoding(&policy, issued_at, expires_at, managed, &domains);
+            match check_signature(&verifying_key, &text, &signature) {
+                Ok(()) => match domains.iter().map(|d| crate::browser_policy::normalize_domain(d)).collect::<Result<Vec<_>, _>>() {
+                    Ok(_) => AllowedDomainsVerdict::Verified { managed, domains },
+                    Err(e) => AllowedDomainsVerdict::Invalid(format!("allowed domains: {e}")),
+                },
+                Err(e) => AllowedDomainsVerdict::Invalid(format!("allowed domains: {e}")),
+            }
+        }
+    };
+
+    Ok(VerifiedPolicy { policy, issued_at, expires_at, browser_controls, allowed_domains })
 }
 
 /// Checks an OpenBao transit Ed25519 signature (prefixed `vault:v<n>:`) over `canonical`.
@@ -130,6 +164,17 @@ fn canonical_browser_controls_encoding(policy: &DevicePolicyResponse, issued_at:
     format!(
         "{BROWSER_CONTROLS_FORMAT}|{}|{}|{}|{}|{issued_at}|{expires_at}|{block_personal_microsoft}",
         policy.tenant_id, policy.device_id, policy.policy_id, policy.policy_version,
+    )
+}
+
+/// Rebuilds the exact string iam-tenant-svc's `DevicePolicyCanonical.encodeAllowedDomains` signed: the same binding as the browser
+/// controls, plus whether the list is managed and the domains sorted and comma-joined.
+fn canonical_allowed_domains_encoding(policy: &DevicePolicyResponse, issued_at: i64, expires_at: i64, managed: bool, domains: &[String]) -> String {
+    let mut sorted: Vec<&str> = domains.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    format!(
+        "{ALLOWED_DOMAINS_FORMAT}|{}|{}|{}|{}|{issued_at}|{expires_at}|{managed}|{}",
+        policy.tenant_id, policy.device_id, policy.policy_id, policy.policy_version, sorted.join(","),
     )
 }
 
@@ -209,6 +254,19 @@ pub(crate) mod test_support {
             });
         }
 
+        /// Signs `domains` into the policy's allowed-domains block, like the real platform does for a tenant that manages a list.
+        pub fn sign_domains(&self, p: &mut DevicePolicyResponse, managed: bool, domains: &[&str]) {
+            let issued = DateTime::parse_from_rfc3339(&p.issued_at).unwrap().timestamp();
+            let expires = DateTime::parse_from_rfc3339(&p.expires_at).unwrap().timestamp();
+            let list: Vec<String> = domains.iter().map(|d| d.to_string()).collect();
+            let text = canonical_allowed_domains_encoding(p, issued, expires, managed, &list);
+            p.allowed_domains = Some(AllowedDomains {
+                managed,
+                domains: list,
+                signature: format!("vault:v1:{}", STANDARD.encode(self.signing_key.sign(text.as_bytes()).to_bytes())),
+            });
+        }
+
         pub fn verified(&self, version: i32, issued_at: i64, ttl: i64, status: &str, apps: Vec<DeviceAppPolicy>) -> VerifiedPolicy {
             verify_policy(self.signed_policy(version, issued_at, ttl, status, apps), &self.public_key_b64, TENANT.parse().unwrap(), DEVICE.parse().unwrap()).unwrap()
         }
@@ -233,6 +291,7 @@ pub(crate) mod test_support {
             applications: apps,
             signature: String::new(),
             browser_controls: None,
+            allowed_domains: None,
         }
     }
 
@@ -464,5 +523,104 @@ mod tests {
         tampered.signature = signature;
         tampered.device_status = "SUSPENDED".into();
         assert_eq!(verify_policy(tampered, &public_key, tenant(), device()).unwrap_err(), PolicyVerificationError::InvalidSignature);
+    }
+
+    // ---- console-managed allowed email domains
+
+    /// Byte-for-byte the same string as iam-tenant-svc's `DevicePolicyCanonicalTest.allowed domains golden vector`.
+    #[test]
+    fn allowed_domains_golden_vector_matches_the_backend() {
+        let p = golden_policy();
+        assert_eq!(
+            canonical_allowed_domains_encoding(&p, 1_800_000_000, 1_800_000_900, true, &["econz.net".to_string(), "demo.econz.net".to_string()]),
+            "iam-allowed-domains-v1|11111111-1111-1111-1111-111111111111|22222222-2222-2222-2222-222222222222|\
+             33333333-3333-3333-3333-333333333333|7|1800000000|1800000900|true|demo.econz.net,econz.net"
+        );
+    }
+
+    fn domains_of(f: &Fixture, p: DevicePolicyResponse) -> AllowedDomainsVerdict {
+        verify_policy(p, &f.public_key_b64, tenant(), device()).unwrap().allowed_domains().clone()
+    }
+
+    #[test]
+    fn a_policy_without_allowed_domains_says_absent() {
+        let f = Fixture::new();
+        assert_eq!(domains_of(&f, f.signed_policy(3, 1_000, 900, "APPROVED", vec![])), AllowedDomainsVerdict::Absent);
+    }
+
+    #[test]
+    fn a_properly_signed_list_is_verified_including_an_empty_one() {
+        let f = Fixture::new();
+        let mut p = f.signed_policy(3, 1_000, 900, "APPROVED", vec![]);
+        f.sign_domains(&mut p, true, &["demo.econz.net", "econz.net"]);
+        assert_eq!(domains_of(&f, p), AllowedDomainsVerdict::Verified { managed: true, domains: vec!["demo.econz.net".into(), "econz.net".into()] });
+        let mut off = f.signed_policy(3, 1_000, 900, "APPROVED", vec![]);
+        f.sign_domains(&mut off, true, &[]);
+        assert_eq!(domains_of(&f, off), AllowedDomainsVerdict::Verified { managed: true, domains: vec![] });
+    }
+
+    #[test]
+    fn changing_the_list_without_the_key_is_caught() {
+        let f = Fixture::new();
+        let mut p = f.signed_policy(3, 1_000, 900, "APPROVED", vec![]);
+        f.sign_domains(&mut p, true, &["econz.net"]);
+        p.allowed_domains.as_mut().unwrap().domains.push("evil.com".into()); // an attacker adds a domain, keeping the old signature
+        assert!(matches!(domains_of(&f, p), AllowedDomainsVerdict::Invalid(_)));
+    }
+
+    #[test]
+    fn turning_managed_off_without_the_key_is_caught() {
+        let f = Fixture::new();
+        let mut p = f.signed_policy(3, 1_000, 900, "APPROVED", vec![]);
+        f.sign_domains(&mut p, true, &["econz.net"]);
+        p.allowed_domains.as_mut().unwrap().managed = false;
+        assert!(matches!(domains_of(&f, p), AllowedDomainsVerdict::Invalid(_)));
+    }
+
+    #[test]
+    fn a_list_signed_for_another_policy_issue_cannot_be_replayed_onto_this_one() {
+        let f = Fixture::new();
+        let mut old = f.signed_policy(3, 1_000, 900, "APPROVED", vec![]);
+        f.sign_domains(&mut old, true, &["econz.net"]);
+        let mut newer = f.signed_policy(3, 2_000, 900, "APPROVED", vec![]);
+        newer.allowed_domains = old.allowed_domains.clone();
+        assert!(matches!(domains_of(&f, newer), AllowedDomainsVerdict::Invalid(_)));
+    }
+
+    #[test]
+    fn a_list_signed_by_some_other_key_is_invalid_but_the_policy_itself_still_verifies() {
+        let f = Fixture::new();
+        let other = Fixture::new();
+        let mut p = f.signed_policy(3, 1_000, 900, "APPROVED", vec![]);
+        other.sign_domains(&mut p, true, &["econz.net"]);
+        let verified = verify_policy(p, &f.public_key_b64, tenant(), device()).unwrap();
+        assert!(matches!(verified.allowed_domains(), AllowedDomainsVerdict::Invalid(_)));
+        assert_eq!(verified.policy().policy_version, 3);
+    }
+
+    #[test]
+    fn a_validly_signed_list_with_a_malformed_domain_is_never_acted_on() {
+        let f = Fixture::new();
+        let mut p = f.signed_policy(3, 1_000, 900, "APPROVED", vec![]);
+        f.sign_domains(&mut p, true, &["good.com", "a.com|evil.com"]);
+        assert!(matches!(domains_of(&f, p), AllowedDomainsVerdict::Invalid(_)));
+    }
+
+    #[test]
+    fn the_raw_unverified_list_is_dropped_from_the_policy_that_gets_cached() {
+        let f = Fixture::new();
+        let mut p = f.signed_policy(3, 1_000, 900, "APPROVED", vec![]);
+        f.sign_domains(&mut p, true, &["econz.net"]);
+        assert!(verify_policy(p, &f.public_key_b64, tenant(), device()).unwrap().policy().allowed_domains.is_none());
+    }
+
+    #[test]
+    fn the_policy_signature_does_not_depend_on_the_list_so_agents_that_predate_it_keep_verifying() {
+        let f = Fixture::new();
+        let plain = f.signed_policy(3, 1_000, 900, "APPROVED", vec![]);
+        let mut with_list = plain.clone();
+        f.sign_domains(&mut with_list, true, &["econz.net"]);
+        assert_eq!(plain.signature, with_list.signature);
+        assert!(verify_policy(with_list, &f.public_key_b64, tenant(), device()).is_ok());
     }
 }

@@ -246,6 +246,66 @@ impl agent_core::browser_policy::BrowserPolicyApplier for RegistryBrowserPolicy 
         // Nothing to take off a browser that has no list at all: do not create one just to leave it empty.
         rewrite_block_list(list, false, |current| agent_core::browser_policy::remove_from_block_list(current, &list.urls))
     }
+
+    /// Deletes a value only while it still holds exactly what this agent wrote, so a company's own group policy on the same key is never
+    /// touched. A key or value that is already gone is success.
+    fn remove_if_unchanged(&self, entries: &[agent_core::browser_policy::PolicyEntry]) -> Result<(), agent_core::browser_policy::BrowserPolicyError> {
+        use agent_core::browser_policy::{BrowserPolicyError, PolicyValue};
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_SZ,
+        };
+
+        const ERROR_FILE_NOT_FOUND: u32 = 2;
+
+        fn wide(s: &str) -> Vec<u16> {
+            std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        }
+
+        for entry in entries {
+            let mut key: HKEY = 0;
+            let path = wide(entry.key_path);
+            // SAFETY: all pointers refer to live, NUL-terminated buffers owned by this scope.
+            let rc = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ | KEY_WRITE, &mut key) };
+            if rc == ERROR_FILE_NOT_FOUND {
+                continue;
+            }
+            if rc != 0 {
+                return Err(BrowserPolicyError::Apply(format!("opening HKLM\\{} failed (Win32 error {rc})", entry.key_path)));
+            }
+            let name = wide(entry.name);
+            let mut kind = 0u32;
+            let mut data = vec![0u8; 8192];
+            let mut data_len = data.len() as u32;
+            // SAFETY: the buffers are live for the call and `data_len` is exactly the buffer's size in bytes.
+            let rc = unsafe { RegQueryValueExW(key, name.as_ptr(), std::ptr::null(), &mut kind, data.as_mut_ptr(), &mut data_len) };
+            let result: Result<(), BrowserPolicyError> = if rc == ERROR_FILE_NOT_FOUND {
+                Ok(())
+            } else if rc != 0 {
+                Err(BrowserPolicyError::Apply(format!("reading {} failed (Win32 error {rc})", entry.name)))
+            } else if kind != REG_SZ {
+                Ok(()) // not a string value: not ours
+            } else {
+                let units: Vec<u16> = data[..data_len as usize].chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+                let current = String::from_utf16_lossy(&units).trim_end_matches('\0').to_string();
+                let PolicyValue::String(expected) = &entry.value;
+                if &current == expected {
+                    // SAFETY: `name` is a live, NUL-terminated buffer.
+                    let rc = unsafe { RegDeleteValueW(key, name.as_ptr()) };
+                    if rc != 0 && rc != ERROR_FILE_NOT_FOUND {
+                        Err(BrowserPolicyError::Apply(format!("removing {} failed (Win32 error {rc})", entry.name)))
+                    } else {
+                        Ok(())
+                    }
+                } else {
+                    Ok(()) // changed since this agent wrote it: left alone
+                }
+            };
+            unsafe { RegCloseKey(key) };
+            result?;
+        }
+        Ok(())
+    }
 }
 
 /// Reads a browser's URL block list (numbered string values "1","2",... under `<policy key>\URLBlocklist`), lets `compute` decide
