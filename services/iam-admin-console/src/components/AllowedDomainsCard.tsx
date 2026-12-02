@@ -121,6 +121,8 @@ export function AllowedDomainsCard({ olderAgents }: { olderAgents: number }) {
         People can sign in to the browser on an enrolled laptop only with an email on one of these domains. Applies from the laptop's next
         policy refresh (a few minutes). Needs agent {ALLOWED_DOMAINS_MIN_AGENT} or newer
         {olderAgents > 0 ? ` (${olderAgents} laptop${olderAgents === 1 ? "" : "s"} still older and keeping the installer list)` : ""}.
+        The browser itself applies the new list only after it is restarted (or its policies are reloaded at chrome://policy), so a change
+        can take a little longer than that to show on a laptop that has the browser open.
       </p>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
