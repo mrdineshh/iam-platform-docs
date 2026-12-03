@@ -341,13 +341,17 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
           <label className="login-form__field">
             Password
             <input
-              type="password"
+              type={showPasswords ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
               autoComplete="current-password"
               autoFocus
             />
+          </label>
+          <label className="checkbox-field">
+            <input type="checkbox" checked={showPasswords} onChange={(e) => setShowPasswords(e.target.checked)} />
+            Show password
           </label>
           <div className="login-form__buttons">
             <button type="button" onClick={() => void handlePasswordNext()} disabled={checking}>
