@@ -116,6 +116,13 @@ class UserController(
     fun signInSucceeded(@PathVariable id: UUID): ResponseEntity<UserResponse> =
         ResponseEntity.ok(userService.recordSignInSucceeded(id).toResponse())
 
+    // Service-to-service (iam-auth-svc): the person changes their own temporary password.
+    @PostMapping("/{id}/change-password")
+    fun changePassword(@PathVariable id: UUID, @Valid @RequestBody request: ChangePasswordRequest): ResponseEntity<Void> {
+        userService.changePassword(id, request)
+        return ResponseEntity.noContent().build()
+    }
+
     @PostMapping("/verify-password")
     fun verifyPassword(@Valid @RequestBody request: VerifyPasswordRequest): ResponseEntity<VerifyPasswordResponse> =
         ResponseEntity.ok(

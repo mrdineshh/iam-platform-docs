@@ -48,7 +48,8 @@ class UpstreamBadRequestException(message: String, val errorCode: String?) : Run
 
 data class UpdateRemoteStatusRequest(val status: RemoteUserStatus)
 
-data class SetRemotePasswordRequest(val password: String)
+// mustChangePassword: an administrator chose this password, so the person must pick their own at first sign-in (while the tenant's switch is on).
+data class SetRemotePasswordRequest(val password: String, val mustChangePassword: Boolean = true)
 
 data class CreateRemoteUserRequest(
     val tenantId: UUID,
@@ -56,6 +57,8 @@ data class CreateRemoteUserRequest(
     val displayName: String,
     val password: String? = null,
     val role: RemoteUserRole? = null,
+    // Every password created through this client is one an administrator (or the platform) chose, so the person must change it at first sign-in.
+    val mustChangePassword: Boolean = true,
 )
 
 data class CreatedRemoteUser(val id: UUID, val tenantId: UUID, val email: String, val displayName: String, val role: RemoteUserRole)

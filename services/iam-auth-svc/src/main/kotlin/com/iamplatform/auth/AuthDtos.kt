@@ -142,8 +142,38 @@ enum class AuthErrorCode {
     DEVICE_NOT_APPROVED,
     DEVICE_NON_COMPLIANT,
     DEVICE_CHECK_UNAVAILABLE,
+
+    // The password is a temporary one an administrator set: the person must choose their own before signing in
+    // (docs/specs/force-password-change-SPEC.md). No session is issued while this stands.
+    PASSWORD_CHANGE_REQUIRED,
+    PASSWORD_CHANGE_NOT_REQUIRED,
 }
 
 class LoginDeniedException(reason: String, val errorCode: AuthErrorCode) : RuntimeException(reason)
+
+/** The new password was refused for a reason the person can fix (a rule it breaks, the same password, a wrong current one). [code] says which. */
+class PasswordChangeRefusedException(message: String, val code: String) : RuntimeException(message)
+
+/**
+ * The person replaces the temporary password an administrator set. [password] is the temporary one. It is checked exactly like a sign-in
+ * password (same lockout counting, same location rules) and no session is issued: the person signs in afterwards, second factor included.
+ */
+data class ChangePasswordRequest(
+    @field:NotNull
+    val tenantId: UUID,
+
+    @field:NotBlank
+    val email: String,
+
+    @field:NotBlank
+    val password: String,
+
+    @field:NotBlank
+    val newPassword: String,
+
+    val sourceIp: String = "",
+
+    val userAgent: String? = null,
+)
 
 class LogoutSessionNotFoundException : RuntimeException("Session not found, expired, or terminated")

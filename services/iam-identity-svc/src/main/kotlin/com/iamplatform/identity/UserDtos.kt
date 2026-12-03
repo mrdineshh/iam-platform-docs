@@ -26,6 +26,9 @@ data class CreateUserRequest(
 
     // Added for Service 14 (iam-admin-console). Defaults to USER.
     val role: UserRole? = null,
+
+    // True when an administrator sets the password: the person must choose their own at first sign-in (while the tenant switch is on).
+    val mustChangePassword: Boolean = false,
 )
 
 data class UpdateStatusRequest(
@@ -49,6 +52,19 @@ data class SetPasswordRequest(
     @field:NotBlank
     @field:Size(min = 8)
     val password: String,
+
+    // True for an administrator-set password (a temporary one). Default false: a caller that does not know about it never marks anyone.
+    val mustChangePassword: Boolean = false,
+)
+
+/** The person changing their own password. Both are checked here again; the caller (iam-auth-svc) has already verified the current one. */
+data class ChangePasswordRequest(
+    @field:NotBlank
+    val currentPassword: String,
+
+    @field:NotBlank
+    @field:Size(min = 8)
+    val newPassword: String,
 )
 
 data class VerifyPasswordRequest(
@@ -86,6 +102,9 @@ data class VerifyPasswordResponse(
 
     // The user's IP-only groups (multi-group IP). iam-auth-svc forwards them to the policy engine next to groupId.
     val ipGroupIds: List<UUID> = emptyList(),
+
+    // The correct password was given but it is a temporary one: the user's mark is set AND the tenant's switch is on.
+    val mustChangePassword: Boolean = false,
 )
 
 data class UserResponse(

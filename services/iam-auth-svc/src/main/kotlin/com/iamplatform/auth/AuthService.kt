@@ -93,6 +93,7 @@ class AuthService(
             }
             throw LoginDeniedException(decision.reason ?: "denied by policy", errorCode)
         }
+        requirePasswordChange(request.tenantId, userId, verified.mustChangePassword, request.sourceIp, country, decision.scope)
 
         // Second factor (Service 9, AP-1: a step of this same orchestrated
         // login, not a separate MFA endpoint). Whether it's required at all
@@ -242,6 +243,7 @@ class AuthService(
             }
             throw LoginDeniedException(decision.reason ?: "denied by policy", errorCode)
         }
+        requirePasswordChange(request.tenantId, userId, verified.mustChangePassword, request.sourceIp, country, decision.scope)
 
         // The platform "authorised laptop to sign in" rule, asked here as well so the person hears "you are not authorised
         // to sign in from this device" right after the password -- BEFORE a code is requested or a push is sent to their
@@ -273,6 +275,63 @@ class AuthService(
         } else {
             PrecheckResponse(mfaRequired = true, enrollmentRequired = false)
         }
+    }
+
+    /**
+     * A temporary password (set by an administrator) must be replaced before the person signs in. Called from login() and precheck() right after
+     * the location decision, so it applies to every client and no session can be issued around it (AP-1, AP-3). Only ever throws when the tenant's
+     * switch is on and the user is marked: [mustChange] already combines both (iam-identity-svc).
+     */
+    private fun requirePasswordChange(tenantId: UUID, userId: UUID, mustChange: Boolean, sourceIp: String, country: String?, scope: String?) {
+        if (!mustChange) return
+        audit(tenantId, userId.toString(), "auth.password_change_required", AuditResult.DENIED, "temporary password must be changed", sourceIp, geo = country, policyScopeApplied = scope)
+        throw LoginDeniedException("You must choose a new password before signing in.", AuthErrorCode.PASSWORD_CHANGE_REQUIRED)
+    }
+
+    /**
+     * The person replaces the temporary password. Same checks as a sign-in up to the location decision (so a wrong temporary password counts toward
+     * the lockout and a refused location cannot be used to try passwords), then the identity service sets the new one. No session, no second factor
+     * here: the person signs in afterwards and passes everything a sign-in asks for.
+     */
+    fun changePassword(request: ChangePasswordRequest) {
+        val verified = identityClient.verifyPassword(request.tenantId, request.email, request.password)
+        if (verified.locked) {
+            audit(request.tenantId, request.email, "auth.login_denied", AuditResult.DENIED, "account locked", request.sourceIp)
+            throw LoginDeniedException("account locked", AuthErrorCode.ACCOUNT_LOCKED)
+        }
+        if (!verified.valid) {
+            audit(request.tenantId, request.email, "auth.login_failure", AuditResult.FAILURE, "invalid credentials", request.sourceIp)
+            throw InvalidCredentialsException()
+        }
+        val userId = verified.userId!!
+        if (verified.status != RemoteUserStatus.ACTIVE) {
+            audit(request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED, "account suspended", request.sourceIp)
+            throw LoginDeniedException("account suspended", AuthErrorCode.ACCOUNT_SUSPENDED)
+        }
+        val (country, decision, _) = resolvePolicy(request.tenantId, userId, verified.groupId, request.sourceIp, verified.ipGroupIds)
+        if (!decision.allowed) {
+            audit(
+                request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
+                decision.reason, request.sourceIp, geo = country, policyScopeApplied = decision.scope,
+            )
+            val errorCode = when (decision.reason) {
+                "location could not be verified" -> AuthErrorCode.LOCATION_UNVERIFIED
+                "policy could not be evaluated" -> AuthErrorCode.POLICY_UNAVAILABLE
+                else -> AuthErrorCode.POLICY_DENIED
+            }
+            throw LoginDeniedException(decision.reason ?: "denied by policy", errorCode)
+        }
+        // Only for someone whose password really is a temporary one the tenant wants changed: this is not a general change-password endpoint.
+        if (!verified.mustChangePassword) {
+            throw LoginDeniedException("This password does not need to be changed here.", AuthErrorCode.PASSWORD_CHANGE_NOT_REQUIRED)
+        }
+        try {
+            identityClient.changePassword(userId, request.password, request.newPassword)
+        } catch (ex: PasswordChangeRefusedException) {
+            audit(request.tenantId, userId.toString(), "auth.password_change_refused", AuditResult.FAILURE, ex.code, request.sourceIp, geo = country, policyScopeApplied = decision.scope)
+            throw ex
+        }
+        audit(request.tenantId, userId.toString(), "auth.password_changed", AuditResult.SUCCESS, null, request.sourceIp, geo = country, policyScopeApplied = decision.scope)
     }
 
     /**

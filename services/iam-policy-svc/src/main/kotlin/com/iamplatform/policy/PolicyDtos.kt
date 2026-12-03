@@ -46,6 +46,11 @@ data class PutPolicyRequest(
     // Required (non-blank) when the request CHANGES multiGroupIpEnabled; kept in the audit log (spec 13.2).
     @field:Size(max = 500)
     val multiGroupIpReason: String? = null,
+
+    // TENANT scope only. Null = leave the stored value unchanged. A reason is required when the request CHANGES it.
+    val forcePasswordChangeEnabled: Boolean? = null,
+    @field:Size(max = 500)
+    val forcePasswordChangeReason: String? = null,
 )
 
 data class PolicyResponse(
@@ -74,6 +79,7 @@ data class PolicyResponse(
     val lockoutDurationMinutes: Int?,
     val lockoutPermanent: Boolean?,
     val multiGroupIpEnabled: Boolean,
+    val forcePasswordChangeEnabled: Boolean,
     val updatedAt: Instant,
 )
 
@@ -104,6 +110,7 @@ fun PolicyEntity.toResponse(): PolicyResponse =
         lockoutDurationMinutes = lockoutDurationMinutes,
         lockoutPermanent = lockoutPermanent,
         multiGroupIpEnabled = multiGroupIpEnabled,
+        forcePasswordChangeEnabled = forcePasswordChangeEnabled,
         updatedAt = updatedAt,
     )
 
@@ -155,6 +162,8 @@ data class SecuritySettingsResponse(
     val lockoutPermanent: Boolean,
     // Multi-group IP switch. The identity service reads it so a user's IP-only groups count (for sign-in and for app access) only when it is on.
     val multiGroupIpEnabled: Boolean = false,
+    // Force-password-change switch. The identity service reads it so a user's "must change password" mark is enforced only when it is on.
+    val forcePasswordChangeEnabled: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_MIN_LENGTH = 8

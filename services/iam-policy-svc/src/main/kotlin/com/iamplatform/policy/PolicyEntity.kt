@@ -108,6 +108,10 @@ class PolicyEntity(
     @Column(name = "multi_group_ip_enabled", nullable = false)
     var multiGroupIpEnabled: Boolean = false,
 
+    // TENANT scope only. When true, a user whose password an administrator set must choose a new one at first sign-in.
+    @Column(name = "force_password_change_enabled", nullable = false)
+    var forcePasswordChangeEnabled: Boolean = false,
+
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Instant = Instant.now(),
 ) {

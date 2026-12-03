@@ -4,6 +4,7 @@ import {
   DEFAULT_MIN_PASSWORD_LENGTH,
   getPolicy,
   putPolicy,
+  setForcePasswordChange,
   setMultiGroupIp,
   type Policy,
 } from "@/lib/policy";
@@ -24,6 +25,8 @@ export function PolicyPage() {
   const confirmReason = useConfirmReason();
   const [multiGroupIp, setMultiGroupIpState] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const [forcePasswordChange, setForcePasswordChangeState] = useState(false);
+  const [switchingForce, setSwitchingForce] = useState(false);
   const session = loadSession()!;
   const toast = useToast();
   const [loading, setLoading] = useState(true);
@@ -93,6 +96,7 @@ export function PolicyPage() {
         if (policy) {
           load(policy);
           setMultiGroupIpState(policy.multiGroupIpEnabled === true);
+          setForcePasswordChangeState(policy.forcePasswordChangeEnabled === true);
         }
       } catch (err) {
         setError(errorMessage(err));
@@ -125,6 +129,31 @@ export function PolicyPage() {
       setError(errorMessage(err));
     } finally {
       setSwitching(false);
+    }
+  }
+
+  // Temporary passwords (docs/specs/force-password-change-SPEC.md). Off by default; with it off nobody is asked to change anything.
+  async function toggleForcePasswordChange() {
+    const turnOn = !forcePasswordChange;
+    const reason = await confirmReason({
+      title: turnOn ? "Require a new password at first sign-in?" : "Stop requiring a new password at first sign-in?",
+      message: turnOn
+        ? "People whose password an administrator created or reset will have to choose their own password the first time they sign in with it. Users created before this feature are not asked."
+        : "People will no longer be asked to replace a temporary password. Anyone not yet asked can sign in with it as before.",
+      confirmLabel: turnOn ? "Turn on" : "Turn off",
+      danger: !turnOn,
+    });
+    if (!reason) return;
+    setSwitchingForce(true);
+    setError(null);
+    try {
+      const saved = await setForcePasswordChange(session.tenantId, turnOn, reason, session.token);
+      setForcePasswordChangeState(saved.forcePasswordChangeEnabled === true);
+      toast.success(turnOn ? "A new password is now required at first sign-in." : "A new password is no longer required at first sign-in.");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSwitchingForce(false);
     }
   }
 
@@ -207,6 +236,20 @@ export function PolicyPage() {
           </p>
           <button type="button" className={multiGroupIp ? "btn-secondary" : ""} disabled={switching} onClick={() => void toggleMultiGroupIp()}>
             <PendingLabel pending={switching} idle={multiGroupIp ? "Turn off" : "Turn on"} busy="Saving…" />
+          </button>
+        </Section>
+      )}
+
+      {!loading && (
+        <Section
+          title="New password at first sign-in"
+          description="When an administrator creates a user or resets a password, the user must choose their own password the first time they sign in with it. Off by default."
+        >
+          <p>
+            Status: <strong>{forcePasswordChange ? "On" : "Off"}</strong>
+          </p>
+          <button type="button" className={forcePasswordChange ? "btn-secondary" : ""} disabled={switchingForce} onClick={() => void toggleForcePasswordChange()}>
+            <PendingLabel pending={switchingForce} idle={forcePasswordChange ? "Turn off" : "Turn on"} busy="Saving…" />
           </button>
         </Section>
       )}

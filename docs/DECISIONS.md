@@ -2693,3 +2693,12 @@ any login work itself.
   operator's agent-release key); until then no laptop reads the list. Rollback: tag `stable-before-allowed-domains` (server) and
   `stable-agent-before-allowed-domains` (agent source), tagged server images, Cloud SQL backup, tested undo `docs/rollback/tenant-V17-undo.sql`;
   the agent never accepts an older release (OQ-35), so a bad agent release is fixed by publishing a newer one.
+- **2026-12-03 -- Force password change on first sign-in (identity V7, policy V6, auth, tenant client, login portal, admin console). Tier 3 questions raised as OQ-49..52, defaults taken.**
+  Owner's request: a user who gets a temporary password must change it at first login. Spec `docs/specs/force-password-change-SPEC.md`. A `must_change_password` mark on the user
+  (set whenever an administrator or the platform chooses the password) is enforced only while the tenant's `force_password_change_enabled` switch (policy-svc, default OFF, reason
+  required and audited) is on. iam-auth-svc stops `login` and `precheck` right after the location decision with 403 `PASSWORD_CHANGE_REQUIRED`, before any second factor, device
+  rule or session (AP-1: same engine, AP-3: no session around it); a new `/login/change-password` re-checks the temporary password exactly like a sign-in (lockout counting, location
+  rules), refuses weak or unchanged passwords, clears the mark and issues no session. Both sign-in screens (portal and admin console) show a "choose a new password" step and then
+  carry on from the password step with the new password. Fails closed: if identity cannot read the switch, a marked user is asked to change. Users created before this build are not
+  marked. NOT done: pushing the new password to Google (OQ-50), password expiry/history/breach screening. Tests: policy 7, identity 14, auth 10 new; all suites green.
+  Rollback: switch off (no data change), tag `stable-before-force-password-change`, tagged images, tested undo scripts `docs/rollback/policy-V6-undo.sql` and `identity-V7-undo.sql`.

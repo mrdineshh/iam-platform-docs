@@ -63,6 +63,10 @@ class UserEntity(
     @Column(name = "permanently_locked", nullable = false)
     var permanentlyLocked: Boolean = false,
 
+    // An administrator set this password, so the person must choose their own at first sign-in. Enforced only while the tenant's switch is on.
+    @Column(name = "must_change_password", nullable = false)
+    var mustChangePassword: Boolean = false,
+
     @Column(name = "created_at", nullable = false)
     var createdAt: Instant = Instant.now(),
 ) {

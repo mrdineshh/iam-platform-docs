@@ -213,3 +213,14 @@ the BRD at the time; BRD Section 5.5 (FR-5.1..5.13) is the source of truth.
   There is no way to force an update faster than the existing signed-update channel.
 - **OQ-48 -- Windows only.** The agent applies browser policy through the Windows registry. macOS and Linux agents (not built yet) would use managed-preference and
   policy-file equivalents; the signed block is platform-neutral.
+
+## Force password change on first sign-in (docs/specs/force-password-change-SPEC.md), raised 2026-12-03
+
+- **OQ-49 -- It is enforced only when the tenant switch is on (off by default), and only for users an administrator created or reset after this build.** Users created
+  earlier are not marked and are never forced. Confirm that is wanted, or say if existing users should be forced once too.
+- **OQ-50 -- The user's new password is NOT pushed to Google Workspace.** If the tenant keeps Google passwords in step with the platform (the "also change in Google"
+  option), a user who changes the password on first sign-in leaves Google with the old temporary password. SSO users do not use the Google password, so this is
+  acceptable for the GRT set-up; say if Google should be updated too.
+- **OQ-51 -- The change step needs the temporary password but not the second factor.** Same strength as sign-in step one (password); the user still passes the second
+  factor afterwards, and no session exists until then. Confirm.
+- **OQ-52 -- A user who never changes the temporary password stays unable to sign in.** There is no expiry on the temporary password in this build (FR-3.3 not built).

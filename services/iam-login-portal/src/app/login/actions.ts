@@ -4,7 +4,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import { config } from "@/lib/config";
-import { login, loginForEnrollment, precheck, precheckForEnrollment, previewIp, type LoginResponse } from "@/lib/authClient";
+import { changePassword, login, loginForEnrollment, precheck, precheckForEnrollment, previewIp, type LoginResponse } from "@/lib/authClient";
 import { earlyIpNotice } from "@/lib/earlyIpCheck";
 import { completeAuthorization } from "@/lib/oidcClient";
 import { ACCESS_DENIAL_MESSAGES, accessDenialReason, denialMessage, isAppAccessDenied } from "@/lib/errorCodes";
@@ -15,7 +15,7 @@ import { POST_LOGIN_NEXT_COOKIE, loopbackCallbackUrl, parseEnrollmentHandoff, sa
 import { deviceSignInRequired, issueDeviceChallenge, previewLoginDevice } from "@/lib/deviceChallenge";
 import { earlyDeviceNotice } from "@/lib/earlyDeviceCheck";
 import { parseDeviceProofField, type DeviceChallenge } from "@/lib/deviceProof";
-import type { LoginFormState, PrecheckActionInput, PrecheckActionResult } from "./types";
+import type { ChangePasswordActionInput, ChangePasswordActionResult, LoginFormState, PrecheckActionInput, PrecheckActionResult } from "./types";
 
 /** Shared by loginAction, precheckAction, and saml/actions.ts -- resolves which tenant this subdomain belongs to. */
 export async function resolveTenant(tenantOverride: string | null, correlationId: string): Promise<Tenant | { error: string }> {
@@ -90,6 +90,38 @@ export async function precheckAction(input: PrecheckActionInput): Promise<Preche
       }
     }
     return { ok: false, error: "Sign-in is temporarily unavailable. Please try again." };
+  }
+}
+
+/**
+ * The person replaces the temporary password an administrator set. Called from the "choose a new password" step. Issues no session and no
+ * cookie: on success the wizard runs the normal password step again with the new password. A refusal about the new password itself
+ * (a rule it breaks, the same as the old one) is shown as the backend worded it, because that wording names the exact rule.
+ */
+export async function changePasswordAction(input: ChangePasswordActionInput): Promise<ChangePasswordActionResult> {
+  const correlationId = randomUUID();
+  const requestHeaders = await headers();
+  const sourceIp = requestHeaders.get("x-iam-internal-real-ip") ?? "";
+  const userAgent = requestHeaders.get("user-agent") ?? undefined;
+
+  const tenant = await resolveTenant(input.tenantOverride, correlationId);
+  if ("error" in tenant) {
+    return { ok: false, error: tenant.error };
+  }
+  try {
+    await changePassword(
+      { tenantId: tenant.id, email: input.email, password: input.currentPassword, newPassword: input.newPassword, sourceIp, userAgent },
+      correlationId,
+    );
+    return { ok: true };
+  } catch (err) {
+    console.error("[changePasswordAction] change failed", err);
+    if (err instanceof UpstreamError) {
+      if (err.status === 401) return { ok: false, error: "Incorrect email or password." };
+      if (err.status === 403) return { ok: false, error: denialMessage(err.errorCode, err.message), errorCode: err.errorCode };
+      if (err.status === 400) return { ok: false, error: err.message, errorCode: err.errorCode };
+    }
+    return { ok: false, error: "Changing the password is temporarily unavailable. Please try again." };
   }
 }
 

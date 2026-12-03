@@ -10,6 +10,10 @@ describe("enterAction", () => {
     expect(enterAction("password")).toBe("advance-password");
   });
 
+  it("makes Enter change the password on the new-password screen, never fire the real sign-in", () => {
+    expect(enterAction("change-password")).toBe("change-password");
+  });
+
   it("leaves Enter to the form's own submit button on every other screen", () => {
     const others: LoginStep[] = ["enroll", "code", "submitting-no-code"];
     for (const step of others) expect(enterAction(step), step).toBe("submit");

@@ -26,6 +26,12 @@ class GlobalExceptionHandler {
             ErrorResponse.of(HttpStatus.BAD_REQUEST.value(), "Bad Request", ex.message ?: "", request.requestURI, "WEAK_PASSWORD"),
         )
 
+    @ExceptionHandler(PasswordChangeRefusedException::class)
+    fun handlePasswordChangeRefused(ex: PasswordChangeRefusedException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+            ErrorResponse.of(HttpStatus.BAD_REQUEST.value(), "Bad Request", ex.message ?: "", request.requestURI, ex.code),
+        )
+
     @ExceptionHandler(InvalidIpGroupRequestException::class)
     fun handleInvalidIpGroup(ex: InvalidIpGroupRequestException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.BAD_REQUEST).body(

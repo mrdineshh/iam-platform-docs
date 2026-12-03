@@ -31,6 +31,8 @@ export interface Policy {
   lockoutPermanent: boolean | null;
   /** Tenant scope only: combine a user's IP-only groups in the sign-in IP check. Off by default. */
   multiGroupIpEnabled?: boolean;
+  /** Tenant scope only: a user whose password an administrator set must choose a new one at first sign-in. Off by default. */
+  forcePasswordChangeEnabled?: boolean;
   updatedAt: string;
 }
 
@@ -61,6 +63,9 @@ export interface PutPolicyRequest {
   /** Leave out to keep the stored value; a change needs multiGroupIpReason. */
   multiGroupIpEnabled?: boolean;
   multiGroupIpReason?: string;
+  /** Leave out to keep the stored value; a change needs forcePasswordChangeReason. */
+  forcePasswordChangeEnabled?: boolean;
+  forcePasswordChangeReason?: string;
 }
 
 /** Platform defaults, mirroring iam-policy-svc's SecuritySettingsResponse. */
@@ -93,34 +98,42 @@ export async function putPolicy(request: PutPolicyRequest, sessionToken: string)
  * (fetched just now, not from a stale form) with only the switch changed.
  */
 export async function setMultiGroupIp(tenantId: string, enabled: boolean, reason: string, sessionToken: string): Promise<Policy> {
-  const p = await getPolicy(tenantId, "TENANT", undefined, sessionToken);
+  return putPolicy({ ...(await storedTenantPolicy(tenantId, sessionToken)), multiGroupIpEnabled: enabled, multiGroupIpReason: reason }, sessionToken);
+}
+
+/** Turns "choose a new password at first sign-in" on or off. Same whole-policy re-send as above, with only this switch changed. */
+export async function setForcePasswordChange(tenantId: string, enabled: boolean, reason: string, sessionToken: string): Promise<Policy> {
   return putPolicy(
-    {
-      tenantId,
-      scope: "TENANT",
-      allowedCountries: p?.allowedCountries ?? null,
-      allowedCountriesHardCap: p?.allowedCountriesHardCap ?? false,
-      blockedCountries: p?.blockedCountries ?? null,
-      blockedCountriesHardCap: p?.blockedCountriesHardCap ?? false,
-      allowedCidrs: p?.allowedCidrs ?? null,
-      allowedCidrsHardCap: p?.allowedCidrsHardCap ?? false,
-      blockedCidrs: p?.blockedCidrs ?? null,
-      blockedCidrsHardCap: p?.blockedCidrsHardCap ?? false,
-      mfaRequired: p?.mfaRequired ?? null,
-      mfaRequiredHardCap: p?.mfaRequiredHardCap ?? false,
-      totpReenrollEveryLogin: p?.totpReenrollEveryLogin ?? null,
-      totpReenrollEveryLoginHardCap: p?.totpReenrollEveryLoginHardCap ?? false,
-      passwordMinLength: p?.passwordMinLength ?? null,
-      passwordRequireUppercase: p?.passwordRequireUppercase ?? null,
-      passwordRequireLowercase: p?.passwordRequireLowercase ?? null,
-      passwordRequireDigit: p?.passwordRequireDigit ?? null,
-      passwordRequireSymbol: p?.passwordRequireSymbol ?? null,
-      lockoutThreshold: p?.lockoutThreshold ?? null,
-      lockoutDurationMinutes: p?.lockoutDurationMinutes ?? null,
-      lockoutPermanent: p?.lockoutPermanent ?? null,
-      multiGroupIpEnabled: enabled,
-      multiGroupIpReason: reason,
-    },
+    { ...(await storedTenantPolicy(tenantId, sessionToken)), forcePasswordChangeEnabled: enabled, forcePasswordChangeReason: reason },
     sessionToken,
   );
+}
+
+/** The stored tenant policy as a request (fetched just now, not from a stale form), so a switch change re-sends everything unchanged. */
+async function storedTenantPolicy(tenantId: string, sessionToken: string): Promise<PutPolicyRequest> {
+  const p = await getPolicy(tenantId, "TENANT", undefined, sessionToken);
+  return {
+    tenantId,
+    scope: "TENANT",
+    allowedCountries: p?.allowedCountries ?? null,
+    allowedCountriesHardCap: p?.allowedCountriesHardCap ?? false,
+    blockedCountries: p?.blockedCountries ?? null,
+    blockedCountriesHardCap: p?.blockedCountriesHardCap ?? false,
+    allowedCidrs: p?.allowedCidrs ?? null,
+    allowedCidrsHardCap: p?.allowedCidrsHardCap ?? false,
+    blockedCidrs: p?.blockedCidrs ?? null,
+    blockedCidrsHardCap: p?.blockedCidrsHardCap ?? false,
+    mfaRequired: p?.mfaRequired ?? null,
+    mfaRequiredHardCap: p?.mfaRequiredHardCap ?? false,
+    totpReenrollEveryLogin: p?.totpReenrollEveryLogin ?? null,
+    totpReenrollEveryLoginHardCap: p?.totpReenrollEveryLoginHardCap ?? false,
+    passwordMinLength: p?.passwordMinLength ?? null,
+    passwordRequireUppercase: p?.passwordRequireUppercase ?? null,
+    passwordRequireLowercase: p?.passwordRequireLowercase ?? null,
+    passwordRequireDigit: p?.passwordRequireDigit ?? null,
+    passwordRequireSymbol: p?.passwordRequireSymbol ?? null,
+    lockoutThreshold: p?.lockoutThreshold ?? null,
+    lockoutDurationMinutes: p?.lockoutDurationMinutes ?? null,
+    lockoutPermanent: p?.lockoutPermanent ?? null,
+  };
 }

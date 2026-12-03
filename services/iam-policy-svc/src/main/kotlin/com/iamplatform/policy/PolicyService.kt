@@ -33,6 +33,9 @@ class PolicyService(
         if (request.multiGroupIpEnabled != null && request.scope != PolicyScope.TENANT) {
             throw InvalidPolicyRequestException("multiGroupIpEnabled may only be set on scope=TENANT")
         }
+        if (request.forcePasswordChangeEnabled != null && request.scope != PolicyScope.TENANT) {
+            throw InvalidPolicyRequestException("forcePasswordChangeEnabled may only be set on scope=TENANT")
+        }
 
         val existing = repository.findByTenantIdAndScopeAndScopeId(request.tenantId, request.scope, effectiveScopeId)
         val policy = existing ?: PolicyEntity(
@@ -49,6 +52,12 @@ class PolicyService(
         val switchReason = request.multiGroupIpReason?.trim().orEmpty()
         if (switchAfter != switchBefore && switchReason.isEmpty()) {
             throw InvalidPolicyRequestException("a reason is required to change multiGroupIpEnabled")
+        }
+        val forceBefore = policy.forcePasswordChangeEnabled
+        val forceAfter = request.forcePasswordChangeEnabled ?: forceBefore
+        val forceReason = request.forcePasswordChangeReason?.trim().orEmpty()
+        if (forceAfter != forceBefore && forceReason.isEmpty()) {
+            throw InvalidPolicyRequestException("a reason is required to change forcePasswordChangeEnabled")
         }
 
         policy.allowedCountries = request.allowedCountries.toCsv()
@@ -72,6 +81,7 @@ class PolicyService(
         policy.lockoutDurationMinutes = request.lockoutDurationMinutes
         policy.lockoutPermanent = request.lockoutPermanent
         policy.multiGroupIpEnabled = switchAfter
+        policy.forcePasswordChangeEnabled = forceAfter
         policy.updatedAt = java.time.Instant.now()
 
         val saved = repository.save(policy)
@@ -86,6 +96,21 @@ class PolicyService(
                     action = if (switchAfter) "policy.multi_group_ip.enabled" else "policy.multi_group_ip.disabled",
                     result = AuditResult.SUCCESS,
                     reason = switchReason,
+                    policyScopeApplied = saved.scope.name,
+                ),
+            )
+        }
+
+        if (forceAfter != forceBefore) {
+            auditPublisher.publish(
+                AuditEvent(
+                    correlationId = CorrelationId.get(),
+                    tenantId = saved.tenantId,
+                    actorType = if (actorId != null) ActorType.ADMIN else ActorType.SYSTEM,
+                    actorId = actorId ?: "iam-policy-svc",
+                    action = if (forceAfter) "policy.force_password_change.enabled" else "policy.force_password_change.disabled",
+                    result = AuditResult.SUCCESS,
+                    reason = forceReason,
                     policyScopeApplied = saved.scope.name,
                 ),
             )
@@ -144,6 +169,7 @@ class PolicyService(
             lockoutDurationMinutes = tenant?.lockoutDurationMinutes ?: SecuritySettingsResponse.DEFAULT_LOCKOUT_MINUTES,
             lockoutPermanent = tenant?.lockoutPermanent ?: false,
             multiGroupIpEnabled = tenant?.multiGroupIpEnabled ?: false,
+            forcePasswordChangeEnabled = tenant?.forcePasswordChangeEnabled ?: false,
         )
     }
 

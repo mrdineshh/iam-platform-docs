@@ -27,6 +27,10 @@ export function denialMessage(errorCode: string | undefined, fallback: string): 
       return "The sign-in request was denied on your device.";
     case "PUSH_TIMEOUT":
       return "No response was received on your device in time.";
+    case "PASSWORD_CHANGE_REQUIRED":
+      return "You must choose a new password before signing in.";
+    case "PASSWORD_CHANGE_NOT_REQUIRED":
+      return "This password does not need to be changed here. Sign in normally.";
     default:
       return fallback;
   }

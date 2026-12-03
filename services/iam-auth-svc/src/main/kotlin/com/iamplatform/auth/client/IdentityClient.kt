@@ -1,11 +1,13 @@
 package com.iamplatform.auth.client
 
+import com.iamplatform.auth.PasswordChangeRefusedException
 import com.iamplatform.servicekit.http.ResilientHttpClient
 import com.iamplatform.servicekit.http.resilientRestClientBuilder
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry
 import io.github.resilience4j.retry.RetryRegistry
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
+import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestClient
 import java.util.UUID
 
@@ -28,6 +30,8 @@ data class VerifyPasswordResponse(
     // revealed to a wrong guess.
     val locked: Boolean = false,
     val permanentlyLocked: Boolean = false,
+    // The correct password was given but it is a temporary one an administrator set, and the tenant requires it to be changed first.
+    val mustChangePassword: Boolean = false,
 )
 
 // Added for the break-glass 2FA reset path (BreakGlassService) -- it needs
@@ -54,8 +58,10 @@ class IdentityClient(
     circuitBreakerRegistry: CircuitBreakerRegistry,
     retryRegistry: RetryRegistry,
 ) {
+    private val restClient = resilientRestClientBuilder(restClientBuilder, baseUrl).build()
+
     private val client = ResilientHttpClient(
-        resilientRestClientBuilder(restClientBuilder, baseUrl).build(),
+        restClient,
         circuitBreakerRegistry,
         retryRegistry,
         "identity-svc",
@@ -75,6 +81,24 @@ class IdentityClient(
             VerifyPasswordResponse::class.java,
         )
 
+    /**
+     * The person replaces their own temporary password. The identity service answers 204 with no body (which ResilientHttpClient cannot read), so
+     * this uses the plain client. A refusal it names (weak password, same password, wrong current one) is passed on with its code and message.
+     */
+    fun changePassword(userId: UUID, currentPassword: String, newPassword: String) {
+        try {
+            restClient.post()
+                .uri("/api/v1/users/$userId/change-password")
+                .header(com.iamplatform.servicekit.correlation.CorrelationId.HEADER, com.iamplatform.servicekit.correlation.CorrelationId.get())
+                .body(mapOf("currentPassword" to currentPassword, "newPassword" to newPassword))
+                .retrieve()
+                .toBodilessEntity()
+        } catch (ex: HttpClientErrorException.BadRequest) {
+            val body = runCatching { ex.getResponseBodyAs(UpstreamErrorBody::class.java) }.getOrNull()
+            throw PasswordChangeRefusedException(body?.message ?: "The new password was not accepted.", body?.errorCode ?: "PASSWORD_REFUSED")
+        }
+    }
+
     /** Null when no such user (HTTP 404). Any other failure propagates, so the caller decides what an unreachable service means. */
     fun lookupUser(tenantId: UUID, email: String): RemoteUserLookup? =
         try {
@@ -88,3 +112,6 @@ class IdentityClient(
     fun listUsers(tenantId: UUID): List<RemoteUserListEntry> =
         client.get("/api/v1/users?tenantId=$tenantId", Array<RemoteUserListEntry>::class.java).toList()
 }
+
+/** The body iam-identity-svc returns on a 4xx. */
+data class UpstreamErrorBody(val message: String? = null, val errorCode: String? = null)

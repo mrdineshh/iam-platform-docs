@@ -12,3 +12,6 @@ class TenantNotFoundException(tenantId: UUID) : RuntimeException("No tenant with
 class InvalidIpGroupRequestException(message: String) : RuntimeException(message)
 
 class GroupKindConflictException(message: String) : RuntimeException(message)
+
+/** The person's own password change was refused for a reason they can fix; [code] tells the screen which. */
+class PasswordChangeRefusedException(message: String, val code: String) : RuntimeException(message)

@@ -37,6 +37,7 @@ class UserService(
                 displayName = request.displayName,
                 passwordHash = request.password?.let { passwordService.hash(it) },
                 role = request.role ?: UserRole.USER,
+                mustChangePassword = request.password != null && request.mustChangePassword,
             ),
         )
 
@@ -158,6 +159,7 @@ class UserService(
         val user = getUser(id)
         enforcePasswordRules(user.tenantId, request.password)
         user.passwordHash = passwordService.hash(request.password)
+        user.mustChangePassword = request.mustChangePassword
         repository.save(user)
 
         auditPublisher.publish(
@@ -168,6 +170,38 @@ class UserService(
                 actorId = "iam-identity-svc",
                 action = "identity.password_set",
                 result = AuditResult.SUCCESS,
+            ),
+        )
+    }
+
+    /**
+     * The person changes their own (temporary) password. The caller, iam-auth-svc, has already verified the current one through the normal
+     * sign-in check, which counts wrong guesses towards the lockout; it is checked here again so this endpoint is safe on its own. Refused
+     * when the new password breaks the tenant's rules (WeakPasswordException) or is the same as the current one. Clears the "must change" mark.
+     */
+    fun changePassword(id: UUID, request: ChangePasswordRequest) {
+        val user = getUser(id)
+        val hash = user.passwordHash
+        if (hash == null || !passwordService.matches(request.currentPassword, hash)) {
+            throw PasswordChangeRefusedException("The current password is not correct.", "CURRENT_PASSWORD_INCORRECT")
+        }
+        if (request.newPassword == request.currentPassword) {
+            throw PasswordChangeRefusedException("Choose a password that is different from the temporary one.", "SAME_PASSWORD")
+        }
+        enforcePasswordRules(user.tenantId, request.newPassword)
+        user.passwordHash = passwordService.hash(request.newPassword)
+        user.mustChangePassword = false
+        repository.save(user)
+
+        auditPublisher.publish(
+            AuditEvent(
+                correlationId = CorrelationId.get(),
+                tenantId = user.tenantId,
+                actorType = ActorType.USER,
+                actorId = user.id.toString(),
+                action = "identity.password_changed",
+                result = AuditResult.SUCCESS,
+                reason = "user changed the temporary password",
             ),
         )
     }
@@ -218,8 +252,20 @@ class UserService(
             user.lockedUntil = null
             repository.save(user)
         }
-        return VerifyPasswordResponse(valid = true, userId = user.id, status = user.status, role = user.role, groupId = user.groupId)
+        return VerifyPasswordResponse(
+            valid = true, userId = user.id, status = user.status, role = user.role, groupId = user.groupId,
+            mustChangePassword = user.mustChangePassword && forcePasswordChangeOn(user.tenantId),
+        )
     }
+
+    // Read only for a marked user, so everyone else costs no extra call. Fails CLOSED: if the tenant's switch cannot be read, a marked user
+    // is asked to change the password rather than let through on an unknown setting.
+    private fun forcePasswordChangeOn(tenantId: UUID): Boolean =
+        try {
+            policyClient.securitySettings(tenantId).forcePasswordChangeEnabled
+        } catch (ex: Exception) {
+            true
+        }
 
     // FR-3.5. The counter is incremented atomically in the database; the lock
     // decision then reads the tenant's threshold. If iam-policy-svc cannot be

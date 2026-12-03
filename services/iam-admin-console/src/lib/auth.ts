@@ -81,3 +81,21 @@ export async function precheck(request: Omit<LoginRequest, "totpCode">): Promise
     { timeoutMs: config.defaultTimeoutMs },
   );
 }
+
+/**
+ * The person replaces the temporary password an administrator set (iam-auth-svc /api/v1/login/change-password). Issues no session: the page
+ * goes back to the normal password check with the new password and the sign-in carries on from there, second factor included.
+ */
+export async function changePassword(request: { tenantId: string; email: string; password: string; newPassword: string; sourceIp: string }): Promise<void> {
+  await http.post<void>(
+    `${config.authSvcUrl}/api/v1/login/change-password`,
+    {
+      tenantId: request.tenantId,
+      email: request.email,
+      password: request.password,
+      newPassword: request.newPassword,
+      sourceIp: request.sourceIp,
+    },
+    { timeoutMs: config.defaultTimeoutMs },
+  );
+}
