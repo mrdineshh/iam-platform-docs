@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import { config } from "@/lib/config";
 import { findTenantBySubdomain, resolveTenantSubdomain } from "@/lib/tenant";
+import { rememberedTenant } from "@/lib/rememberedTenant";
 import { brandStyle, safeLogoUrl } from "@/lib/branding";
 import { listMyApps, type MyAppTile } from "@/lib/myApps";
 import { UpstreamError } from "@/lib/http";
@@ -33,7 +34,7 @@ export default async function AppsPage({
 }) {
   const params = await searchParams;
   const requestHeaders = await headers();
-  const tenantOverride = params.tenant ?? null;
+  const tenantOverride = params.tenant ?? (await rememberedTenant());
   const correlationId = randomUUID();
 
   const ssoToken = (await cookies()).get(config.ssoCookieName)?.value;

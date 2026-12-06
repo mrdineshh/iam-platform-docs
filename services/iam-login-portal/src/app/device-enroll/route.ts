@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { config } from "@/lib/config";
+import { TENANT_COOKIE, validRememberedTenant } from "@/lib/rememberedTenant";
 import { UpstreamError } from "@/lib/http";
 import {
   POST_LOGIN_NEXT_COOKIE,
@@ -78,7 +79,7 @@ function redirectTo(path: string): NextResponse {
 }
 
 function redirectToLogin(request: NextRequest): NextResponse {
-  const tenantOverride = request.nextUrl.searchParams.get("tenant");
+  const tenantOverride = request.nextUrl.searchParams.get("tenant") ?? validRememberedTenant(request.cookies.get(TENANT_COOKIE)?.value);
   const response = redirectTo(tenantOverride ? `/portal?tenant=${encodeURIComponent(tenantOverride)}` : "/portal");
   response.cookies.set(POST_LOGIN_NEXT_COOKIE, `${request.nextUrl.pathname}${request.nextUrl.search}`, {
     httpOnly: true,

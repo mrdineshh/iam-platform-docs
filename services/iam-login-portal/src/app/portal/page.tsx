@@ -5,6 +5,7 @@ import { LoginForm } from "../login/LoginForm";
 import { SplitShell } from "../SplitShell";
 import { config } from "@/lib/config";
 import { findTenantBySubdomain, resolveTenantSubdomain } from "@/lib/tenant";
+import { rememberedTenant } from "@/lib/rememberedTenant";
 import { brandStyle, safeLogoUrl } from "@/lib/branding";
 import { POST_LOGIN_NEXT_COOKIE, safePostLoginNext } from "@/lib/deviceEnroll";
 import { deviceSignInRequired } from "@/lib/deviceChallenge";
@@ -29,7 +30,8 @@ export default async function PortalLoginPage({
 }) {
   const params = await searchParams;
   const requestHeaders = await headers();
-  const tenantOverride = params.tenant ?? null;
+  // No ?tenant= in the link (a bookmark, the page after a sign-out): stay on the organization this browser last used, not the default one.
+  const tenantOverride = params.tenant ?? (await rememberedTenant());
 
   // Already holding a live session -- skip the form entirely. A pending endpoint-agent enrollment
   // takes priority over the launchpad (the /device-enroll route clears that cookie once used; a

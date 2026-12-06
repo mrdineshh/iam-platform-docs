@@ -3,6 +3,8 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { config } from "@/lib/config";
+import { endPlatformSession } from "@/lib/signOut";
+import { rememberedTenant } from "@/lib/rememberedTenant";
 
 /**
  * Ends the platform session behind the SSO cookie and clears the cookie, then
@@ -14,18 +16,10 @@ export async function signOutAction(tenantOverride: string | null): Promise<void
   const jar = await cookies();
   const token = jar.get(config.ssoCookieName)?.value;
 
-  if (token) {
-    try {
-      await fetch(`${config.authSvcUrl}/api/v1/logout`, {
-        method: "POST",
-        headers: { "X-Session-Token": token },
-        signal: AbortSignal.timeout(config.defaultTimeoutMs),
-      });
-    } catch {
-      // Cookie is cleared below regardless.
-    }
-  }
+  await endPlatformSession(token);
 
   jar.delete(config.ssoCookieName);
-  redirect(tenantOverride ? `/portal?tenant=${encodeURIComponent(tenantOverride)}` : "/portal");
+  // Back to the SAME organization's sign-in page, even when this page was opened without ?tenant=.
+  const tenant = tenantOverride ?? (await rememberedTenant());
+  redirect(tenant ? `/portal?tenant=${encodeURIComponent(tenant)}` : "/portal");
 }

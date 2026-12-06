@@ -1011,3 +1011,74 @@ h1 {
 .login-form__buttons .login-form__button--back:hover:not(:disabled)::before {
   transform: translateX(-3px);
 }
+
+/* Signed-out confirmation (app/signed-out/page.tsx): a calm, centred card in the sign-in page's frame. */
+.signed-out {
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 44px 36px 36px;
+}
+
+.signed-out h1 {
+  margin: 4px 0 0;
+}
+
+.signed-out__icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  color: var(--iam-primary);
+  background: var(--iam-primary-tint);
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--iam-primary) 10%, transparent);
+  animation: signed-out-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+.signed-out__sub {
+  margin: 0;
+  color: var(--iam-text-muted);
+  font-size: 0.92rem;
+}
+
+.signed-out__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  margin-top: 10px;
+  padding: 11px 14px;
+  border-radius: 8px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--iam-primary);
+  color: var(--iam-on-primary, #fff);
+  transition: background-color 0.12s, transform 0.12s;
+}
+
+.signed-out__button:hover {
+  background: var(--iam-primary-hover);
+  transform: translateY(-1px);
+}
+
+@keyframes signed-out-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signed-out__icon {
+    animation: none;
+  }
+  .signed-out__button {
+    transition: none;
+  }
+}

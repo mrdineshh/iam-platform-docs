@@ -224,3 +224,17 @@ the BRD at the time; BRD Section 5.5 (FR-5.1..5.13) is the source of truth.
 - **OQ-51 -- The change step needs the temporary password but not the second factor.** Same strength as sign-in step one (password); the user still passes the second
   factor afterwards, and no session exists until then. Confirm.
 - **OQ-52 -- A user who never changes the temporary password stays unable to sign in.** There is no expiry on the temporary password in this build (FR-3.3 not built).
+
+## Google sign-out page (docs/specs/google-signout-SPEC.md), raised 2026-12-03
+
+- **OQ-53 -- The sign-out page is a plain GET, so any web page can send a visitor's browser there and sign them out of the platform (a "logout CSRF").** The effect is
+  only that the person has to sign in again; nothing is revealed or changed. A GET is unavoidable because Google redirects the browser to the URL. Accepted as low risk;
+  say if a confirmation screen is wanted instead (it would stop the automatic sign-out Google's redirect is meant to trigger).
+
+## Password expiry (docs/specs/password-expiry-SPEC.md), raised 2026-12-06
+
+- **OQ-54 -- Existing passwords have no recorded age, so their N days start at the first correct sign-in after the setting is switched on.** Nobody is locked out when the
+  setting is enabled, but a password set long ago is not expired immediately either. Alternative: force everyone to change once at switch-on (set every date to "long ago").
+- **OQ-55 -- No warning before expiry in this build.** People find out at sign-in. A banner "your password expires in 7 days" is a later addition if wanted.
+- **OQ-56 -- Administrators are subject to expiry too.** They change it through the same step. There is no exemption (an expired administrator who cannot be reached would
+  need another administrator to reset the password).

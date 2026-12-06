@@ -2702,3 +2702,21 @@ any login work itself.
   carry on from the password step with the new password. Fails closed: if identity cannot read the switch, a marked user is asked to change. Users created before this build are not
   marked. NOT done: pushing the new password to Google (OQ-50), password expiry/history/breach screening. Tests: policy 7, identity 14, auth 10 new; all suites green.
   Rollback: switch off (no data change), tag `stable-before-force-password-change`, tagged images, tested undo scripts `docs/rollback/policy-V6-undo.sql` and `identity-V7-undo.sql`.
+- **2026-12-03 -- Google sign-out page (`/saml/signout`, `/signed-out`) on the login portal. Tier 3 question raised as OQ-53, default taken.**
+  Owner's request: signing out of Google must end the platform session so the next Google sign-in asks for the password and second factor. Google Workspace SAML has no
+  single logout; its supported way is the SSO profile's "Sign-out page URL". The page ends the caller's own platform session (auth-svc logout, audited as `session.terminated`)
+  and clears the SSO cookie, best effort, redirecting only to its own signed-out page. The launchpad Sign out button now shares the same helper. Limits: only runs on an explicit
+  Google sign-out. Spec `docs/specs/google-signout-SPEC.md`; 4 new tests (portal total 96). Rollback: remove the URL in Google Admin; tag `stable-before-google-signout`.
+- **2026-12-06 -- Password expiry, FR-3.3 (policy V7, identity V8, auth, portal, admin console). Tier 3 questions raised as OQ-54..56, defaults taken.**
+  Customer GRT asked for a 90-day option. Per-tenant `password_expiry_days` on the TENANT policy (0 = off, default; reason required and audited). iam-identity-svc records
+  `password_changed_at` and reports `passwordExpired` on verify-password; iam-auth-svc stops login/precheck with 403 `PASSWORD_EXPIRED` right after the location decision and
+  accepts the person's own change at `/login/change-password` (the step built for temporary passwords). Existing users' clock starts at their first correct sign-in after the
+  switch-on. Fails open for expiry (not closed) if settings cannot be read. Spec `docs/specs/password-expiry-SPEC.md`. Rollback: set 0, tag `stable-before-password-expiry`,
+  tested undo scripts `docs/rollback/policy-V7-undo.sql`, `identity-V8-undo.sql`.
+- **2026-12-07 -- Login portal remembers the organization a browser last signed in to (`iam_tenant` cookie). Tier 2; found from a customer report.**
+  GRT reported that after signing out and clicking "Sign in again" they landed on another company's sign-in page. Cause, reproduced: the portal serves every organization from one address
+  and takes the organization from `?tenant=`; a page opened without it fell back to the platform default (Econz), so `/portal`, the page after a sign-out and the new signed-out page showed
+  Econz to everyone. Now a successful sign-in (portal, OIDC and Google/SAML) sets a 30-day, httpOnly `iam_tenant` cookie holding the subdomain (validated on every read, a hint only, never a
+  credential); `/portal`, the launchpad and its Sign out, the signed-out page, `/saml/signout` and the agent enrollment handoff use it before the default. An explicit `?tenant=` always wins.
+  Not changed: the platform default itself (`LOGIN_PORTAL_DEFAULT_TENANT`), which still applies to a browser that has never signed in; removing it would break the demo's bare `/portal` link, so it is the
+  owner's call. Tests: 5 new (portal total 101). Rollback: tag `stable-before-tenant-memory`, redeploy the previous portal image; no data change.

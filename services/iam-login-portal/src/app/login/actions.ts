@@ -11,6 +11,7 @@ import { ACCESS_DENIAL_MESSAGES, accessDenialReason, denialMessage, isAppAccessD
 import { UpstreamError } from "@/lib/http";
 import { findTenantBySubdomain, resolveTenantSubdomain, type Tenant } from "@/lib/tenant";
 import { str } from "@/lib/formData";
+import { TENANT_COOKIE, TENANT_COOKIE_MAX_AGE_SECONDS, rememberedTenant } from "@/lib/rememberedTenant";
 import { POST_LOGIN_NEXT_COOKIE, loopbackCallbackUrl, parseEnrollmentHandoff, safePostLoginNext, startDeviceEnrollment } from "@/lib/deviceEnroll";
 import { deviceSignInRequired, issueDeviceChallenge, previewLoginDevice } from "@/lib/deviceChallenge";
 import { earlyDeviceNotice } from "@/lib/earlyDeviceCheck";
@@ -280,6 +281,14 @@ export async function loginAction(_prevState: LoginFormState, formData: FormData
     sameSite: "lax",
     path: "/",
     maxAge: config.ssoCookieMaxAgeSeconds,
+  });
+  // Remember which organization this browser signed in to, so a page opened later without ?tenant= (after a sign-out, a bookmark) stays on it.
+  (await cookies()).set(TENANT_COOKIE, tenant.subdomain, {
+    httpOnly: true,
+    secure: config.ssoCookieSecure,
+    sameSite: "lax",
+    path: "/",
+    maxAge: TENANT_COOKIE_MAX_AGE_SECONDS,
   });
 
   if (portalMode) {
