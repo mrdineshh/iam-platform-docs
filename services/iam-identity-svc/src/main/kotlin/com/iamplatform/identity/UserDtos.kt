@@ -105,6 +105,9 @@ data class VerifyPasswordResponse(
 
     // The correct password was given but it is a temporary one: the user's mark is set AND the tenant's switch is on.
     val mustChangePassword: Boolean = false,
+
+    // The correct password was given but it is older than the tenant's expiry setting (FR-3.3): it must be replaced before signing in.
+    val passwordExpired: Boolean = false,
 )
 
 data class UserResponse(

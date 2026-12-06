@@ -33,6 +33,8 @@ export interface Policy {
   multiGroupIpEnabled?: boolean;
   /** Tenant scope only: a user whose password an administrator set must choose a new one at first sign-in. Off by default. */
   forcePasswordChangeEnabled?: boolean;
+  /** Tenant scope only: after how many days a password must be replaced (FR-3.3). null or 0 = off. */
+  passwordExpiryDays?: number | null;
   updatedAt: string;
 }
 
@@ -66,6 +68,9 @@ export interface PutPolicyRequest {
   /** Leave out to keep the stored value; a change needs forcePasswordChangeReason. */
   forcePasswordChangeEnabled?: boolean;
   forcePasswordChangeReason?: string;
+  /** Leave out to keep the stored value; 0 = off; a change needs passwordExpiryReason. */
+  passwordExpiryDays?: number;
+  passwordExpiryReason?: string;
 }
 
 /** Platform defaults, mirroring iam-policy-svc's SecuritySettingsResponse. */
@@ -105,6 +110,14 @@ export async function setMultiGroupIp(tenantId: string, enabled: boolean, reason
 export async function setForcePasswordChange(tenantId: string, enabled: boolean, reason: string, sessionToken: string): Promise<Policy> {
   return putPolicy(
     { ...(await storedTenantPolicy(tenantId, sessionToken)), forcePasswordChangeEnabled: enabled, forcePasswordChangeReason: reason },
+    sessionToken,
+  );
+}
+
+/** Sets after how many days passwords expire (0 = off). Same whole-policy re-send as above, with only this setting changed. */
+export async function setPasswordExpiry(tenantId: string, days: number, reason: string, sessionToken: string): Promise<Policy> {
+  return putPolicy(
+    { ...(await storedTenantPolicy(tenantId, sessionToken)), passwordExpiryDays: days, passwordExpiryReason: reason },
     sessionToken,
   );
 }

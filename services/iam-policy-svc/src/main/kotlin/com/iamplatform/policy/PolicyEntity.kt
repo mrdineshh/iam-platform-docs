@@ -112,6 +112,10 @@ class PolicyEntity(
     @Column(name = "force_password_change_enabled", nullable = false)
     var forcePasswordChangeEnabled: Boolean = false,
 
+    // TENANT scope only. After how many days a password must be replaced (FR-3.3). Null or 0 = off.
+    @Column(name = "password_expiry_days")
+    var passwordExpiryDays: Int? = null,
+
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Instant = Instant.now(),
 ) {

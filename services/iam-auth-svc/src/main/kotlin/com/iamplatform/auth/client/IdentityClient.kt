@@ -32,6 +32,8 @@ data class VerifyPasswordResponse(
     val permanentlyLocked: Boolean = false,
     // The correct password was given but it is a temporary one an administrator set, and the tenant requires it to be changed first.
     val mustChangePassword: Boolean = false,
+    // The correct password was given but it is older than the tenant's expiry setting.
+    val passwordExpired: Boolean = false,
 )
 
 // Added for the break-glass 2FA reset path (BreakGlassService) -- it needs

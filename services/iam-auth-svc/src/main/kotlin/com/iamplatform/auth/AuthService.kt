@@ -93,7 +93,7 @@ class AuthService(
             }
             throw LoginDeniedException(decision.reason ?: "denied by policy", errorCode)
         }
-        requirePasswordChange(request.tenantId, userId, verified.mustChangePassword, request.sourceIp, country, decision.scope)
+        requirePasswordChange(request.tenantId, userId, verified.mustChangePassword, verified.passwordExpired, request.sourceIp, country, decision.scope)
 
         // Second factor (Service 9, AP-1: a step of this same orchestrated
         // login, not a separate MFA endpoint). Whether it's required at all
@@ -243,7 +243,7 @@ class AuthService(
             }
             throw LoginDeniedException(decision.reason ?: "denied by policy", errorCode)
         }
-        requirePasswordChange(request.tenantId, userId, verified.mustChangePassword, request.sourceIp, country, decision.scope)
+        requirePasswordChange(request.tenantId, userId, verified.mustChangePassword, verified.passwordExpired, request.sourceIp, country, decision.scope)
 
         // The platform "authorised laptop to sign in" rule, asked here as well so the person hears "you are not authorised
         // to sign in from this device" right after the password -- BEFORE a code is requested or a push is sent to their
@@ -282,10 +282,17 @@ class AuthService(
      * the location decision, so it applies to every client and no session can be issued around it (AP-1, AP-3). Only ever throws when the tenant's
      * switch is on and the user is marked: [mustChange] already combines both (iam-identity-svc).
      */
-    private fun requirePasswordChange(tenantId: UUID, userId: UUID, mustChange: Boolean, sourceIp: String, country: String?, scope: String?) {
-        if (!mustChange) return
-        audit(tenantId, userId.toString(), "auth.password_change_required", AuditResult.DENIED, "temporary password must be changed", sourceIp, geo = country, policyScopeApplied = scope)
-        throw LoginDeniedException("You must choose a new password before signing in.", AuthErrorCode.PASSWORD_CHANGE_REQUIRED)
+    private fun requirePasswordChange(
+        tenantId: UUID, userId: UUID, mustChange: Boolean, expired: Boolean, sourceIp: String, country: String?, scope: String?,
+    ) {
+        if (mustChange) {
+            audit(tenantId, userId.toString(), "auth.password_change_required", AuditResult.DENIED, "temporary password must be changed", sourceIp, geo = country, policyScopeApplied = scope)
+            throw LoginDeniedException("You must choose a new password before signing in.", AuthErrorCode.PASSWORD_CHANGE_REQUIRED)
+        }
+        if (expired) {
+            audit(tenantId, userId.toString(), "auth.password_change_required", AuditResult.DENIED, "password expired", sourceIp, geo = country, policyScopeApplied = scope)
+            throw LoginDeniedException("Your password has expired. Choose a new password before signing in.", AuthErrorCode.PASSWORD_EXPIRED)
+        }
     }
 
     /**
@@ -321,8 +328,8 @@ class AuthService(
             }
             throw LoginDeniedException(decision.reason ?: "denied by policy", errorCode)
         }
-        // Only for someone whose password really is a temporary one the tenant wants changed: this is not a general change-password endpoint.
-        if (!verified.mustChangePassword) {
+        // Only for someone whose password really is a temporary one or has expired: this is not a general change-password endpoint.
+        if (!verified.mustChangePassword && !verified.passwordExpired) {
             throw LoginDeniedException("This password does not need to be changed here.", AuthErrorCode.PASSWORD_CHANGE_NOT_REQUIRED)
         }
         try {

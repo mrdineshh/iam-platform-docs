@@ -5,6 +5,7 @@ import {
   getPolicy,
   putPolicy,
   setForcePasswordChange,
+  setPasswordExpiry,
   setMultiGroupIp,
   type Policy,
 } from "@/lib/policy";
@@ -27,6 +28,9 @@ export function PolicyPage() {
   const [switching, setSwitching] = useState(false);
   const [forcePasswordChange, setForcePasswordChangeState] = useState(false);
   const [switchingForce, setSwitchingForce] = useState(false);
+  const [expiryDays, setExpiryDays] = useState(0);
+  const [expiryInput, setExpiryInput] = useState("0");
+  const [savingExpiry, setSavingExpiry] = useState(false);
   const session = loadSession()!;
   const toast = useToast();
   const [loading, setLoading] = useState(true);
@@ -97,6 +101,8 @@ export function PolicyPage() {
           load(policy);
           setMultiGroupIpState(policy.multiGroupIpEnabled === true);
           setForcePasswordChangeState(policy.forcePasswordChangeEnabled === true);
+          setExpiryDays(policy.passwordExpiryDays ?? 0);
+          setExpiryInput(String(policy.passwordExpiryDays ?? 0));
         }
       } catch (err) {
         setError(errorMessage(err));
@@ -154,6 +160,38 @@ export function PolicyPage() {
       setError(errorMessage(err));
     } finally {
       setSwitchingForce(false);
+    }
+  }
+
+  // Password expiry (FR-3.3, docs/specs/password-expiry-SPEC.md). 0 = off. Takes effect at each person's next sign-in.
+  async function saveExpiry() {
+    const days = Number(expiryInput);
+    if (!Number.isInteger(days) || days < 0 || days > 3650) {
+      setError("Days must be a whole number from 0 (off) to 3650.");
+      return;
+    }
+    if (days === expiryDays) return;
+    const reason = await confirmReason({
+      title: days === 0 ? "Turn off password expiry?" : `Expire passwords after ${days} days?`,
+      message:
+        days === 0
+          ? "Passwords will no longer expire."
+          : "People whose password is older than this will have to choose a new one the next time they sign in. Anyone whose password age is not recorded yet starts counting from their next sign-in.",
+      confirmLabel: days === 0 ? "Turn off" : "Save",
+      danger: days === 0,
+    });
+    if (!reason) return;
+    setSavingExpiry(true);
+    setError(null);
+    try {
+      const saved = await setPasswordExpiry(session.tenantId, days, reason, session.token);
+      setExpiryDays(saved.passwordExpiryDays ?? 0);
+      setExpiryInput(String(saved.passwordExpiryDays ?? 0));
+      toast.success(days === 0 ? "Password expiry is off." : `Passwords now expire after ${days} days.`);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSavingExpiry(false);
     }
   }
 
@@ -251,6 +289,32 @@ export function PolicyPage() {
           <button type="button" className={forcePasswordChange ? "btn-secondary" : ""} disabled={switchingForce} onClick={() => void toggleForcePasswordChange()}>
             <PendingLabel pending={switchingForce} idle={forcePasswordChange ? "Turn off" : "Turn on"} busy="Saving…" />
           </button>
+        </Section>
+      )}
+
+      {!loading && (
+        <Section
+          title="Password expiry"
+          description="Make people choose a new password after this many days. They are asked at their next sign-in once their password is older than this. 0 turns it off (the default)."
+        >
+          <p>
+            Status: <strong>{expiryDays > 0 ? `Expires after ${expiryDays} days` : "Off"}</strong>
+          </p>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <label htmlFor="expiry-days">Days</label>
+            <input
+              id="expiry-days"
+              type="number"
+              min={0}
+              max={3650}
+              value={expiryInput}
+              onChange={(e) => setExpiryInput(e.target.value)}
+              style={{ width: 110 }}
+            />
+            <button type="button" disabled={savingExpiry} onClick={() => void saveExpiry()}>
+              <PendingLabel pending={savingExpiry} idle="Save" busy="Saving…" />
+            </button>
+          </div>
         </Section>
       )}
 

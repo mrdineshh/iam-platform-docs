@@ -107,10 +107,10 @@ class ForcePasswordChangeTest {
     }
 
     @Test
-    fun `an unmarked user is never asked, and the switch is not even read for them`() {
+    fun `an unmarked user is never asked to change a temporary password, even with the switch on`() {
         stored(user(mustChange = false))
+        whenever(policyClient.securitySettings(tenantId)).thenReturn(settings(true))
         assertFalse(verify().mustChangePassword)
-        verify(policyClient, never()).securitySettings(any())
     }
 
     @Test

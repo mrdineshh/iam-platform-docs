@@ -21,6 +21,7 @@ data class SecuritySettings(
     val lockoutPermanent: Boolean,
     val multiGroupIpEnabled: Boolean = false,
     val forcePasswordChangeEnabled: Boolean = false,
+    val passwordExpiryDays: Int = 0,
 )
 
 /**

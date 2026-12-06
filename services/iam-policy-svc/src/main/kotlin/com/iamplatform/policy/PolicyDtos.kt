@@ -51,6 +51,11 @@ data class PutPolicyRequest(
     val forcePasswordChangeEnabled: Boolean? = null,
     @field:Size(max = 500)
     val forcePasswordChangeReason: String? = null,
+
+    // TENANT scope only (FR-3.3). Null = leave the stored value unchanged; 0 = off; otherwise 1..3650 days. A reason is required when the value CHANGES.
+    val passwordExpiryDays: Int? = null,
+    @field:Size(max = 500)
+    val passwordExpiryReason: String? = null,
 )
 
 data class PolicyResponse(
@@ -80,6 +85,7 @@ data class PolicyResponse(
     val lockoutPermanent: Boolean?,
     val multiGroupIpEnabled: Boolean,
     val forcePasswordChangeEnabled: Boolean,
+    val passwordExpiryDays: Int?,
     val updatedAt: Instant,
 )
 
@@ -111,6 +117,7 @@ fun PolicyEntity.toResponse(): PolicyResponse =
         lockoutPermanent = lockoutPermanent,
         multiGroupIpEnabled = multiGroupIpEnabled,
         forcePasswordChangeEnabled = forcePasswordChangeEnabled,
+        passwordExpiryDays = passwordExpiryDays,
         updatedAt = updatedAt,
     )
 
@@ -164,6 +171,8 @@ data class SecuritySettingsResponse(
     val multiGroupIpEnabled: Boolean = false,
     // Force-password-change switch. The identity service reads it so a user's "must change password" mark is enforced only when it is on.
     val forcePasswordChangeEnabled: Boolean = false,
+    // After how many days a password must be replaced (FR-3.3); 0 = off. The identity service reads it to decide whether a password has expired.
+    val passwordExpiryDays: Int = 0,
 ) {
     companion object {
         const val DEFAULT_MIN_LENGTH = 8

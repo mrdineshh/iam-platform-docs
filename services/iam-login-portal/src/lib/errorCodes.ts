@@ -26,7 +26,8 @@ export type AuthErrorCode =
   | "DEVICE_NON_COMPLIANT"
   | "DEVICE_CHECK_UNAVAILABLE"
   | "PASSWORD_CHANGE_REQUIRED"
-  | "PASSWORD_CHANGE_NOT_REQUIRED";
+  | "PASSWORD_CHANGE_NOT_REQUIRED"
+  | "PASSWORD_EXPIRED";
 
 /** User-facing copy per denial cause -- never the raw backend `message`. */
 export function denialMessage(errorCode: string | undefined, fallback: string): string {
@@ -71,6 +72,8 @@ export function denialMessage(errorCode: string | undefined, fallback: string): 
       return "You must choose a new password before signing in.";
     case "PASSWORD_CHANGE_NOT_REQUIRED":
       return "This password does not need to be changed here. Sign in normally.";
+    case "PASSWORD_EXPIRED":
+      return "Your password has expired. Choose a new password to continue.";
     default:
       return fallback;
   }

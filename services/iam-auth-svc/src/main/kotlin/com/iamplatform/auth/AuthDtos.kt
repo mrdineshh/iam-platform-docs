@@ -147,6 +147,8 @@ enum class AuthErrorCode {
     // (docs/specs/force-password-change-SPEC.md). No session is issued while this stands.
     PASSWORD_CHANGE_REQUIRED,
     PASSWORD_CHANGE_NOT_REQUIRED,
+    // The password is older than the tenant's expiry setting (FR-3.3): replace it before signing in. Same step as a temporary password.
+    PASSWORD_EXPIRED,
 }
 
 class LoginDeniedException(reason: String, val errorCode: AuthErrorCode) : RuntimeException(reason)

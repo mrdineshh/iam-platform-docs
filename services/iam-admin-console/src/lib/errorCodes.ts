@@ -31,6 +31,8 @@ export function denialMessage(errorCode: string | undefined, fallback: string): 
       return "You must choose a new password before signing in.";
     case "PASSWORD_CHANGE_NOT_REQUIRED":
       return "This password does not need to be changed here. Sign in normally.";
+    case "PASSWORD_EXPIRED":
+      return "Your password has expired. Choose a new password to continue.";
     default:
       return fallback;
   }

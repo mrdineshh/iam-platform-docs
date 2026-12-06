@@ -45,6 +45,8 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPasswords, setShowPasswords] = useState(false);
+  // Why the new password is being asked for: an administrator-set temporary password, or one past the organization's expiry.
+  const [changeReason, setChangeReason] = useState<"temporary" | "expired">("temporary");
   const [stepError, setStepError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -223,7 +225,8 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
       const result = await precheckAction({ tenantOverride, email, password: current, deviceProof });
       if (!result.ok) {
         // The password was right but an administrator set it: the person must choose their own before anything else.
-        if (result.errorCode === "PASSWORD_CHANGE_REQUIRED") {
+        if (result.errorCode === "PASSWORD_CHANGE_REQUIRED" || result.errorCode === "PASSWORD_EXPIRED") {
+          setChangeReason(result.errorCode === "PASSWORD_EXPIRED" ? "expired" : "temporary");
           setNewPassword("");
           setConfirmPassword("");
           setStep("change-password");
@@ -373,7 +376,7 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
         <>
           <input type="hidden" name="email" value={email} />
           <p className="hint">{email}</p>
-          <p>Your administrator set a temporary password. Choose a new password to continue.</p>
+          <p>{changeReason === "expired" ? "Your password has expired. Choose a new password to continue." : "Your administrator set a temporary password. Choose a new password to continue."}</p>
           <label className="login-form__field">
             New password
             <input

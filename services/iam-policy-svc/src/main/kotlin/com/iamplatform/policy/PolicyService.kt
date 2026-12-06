@@ -36,6 +36,14 @@ class PolicyService(
         if (request.forcePasswordChangeEnabled != null && request.scope != PolicyScope.TENANT) {
             throw InvalidPolicyRequestException("forcePasswordChangeEnabled may only be set on scope=TENANT")
         }
+        if (request.passwordExpiryDays != null) {
+            if (request.scope != PolicyScope.TENANT) {
+                throw InvalidPolicyRequestException("passwordExpiryDays may only be set on scope=TENANT")
+            }
+            if (request.passwordExpiryDays !in 0..3650) {
+                throw InvalidPolicyRequestException("passwordExpiryDays must be between 0 (off) and 3650")
+            }
+        }
 
         val existing = repository.findByTenantIdAndScopeAndScopeId(request.tenantId, request.scope, effectiveScopeId)
         val policy = existing ?: PolicyEntity(
@@ -58,6 +66,13 @@ class PolicyService(
         val forceReason = request.forcePasswordChangeReason?.trim().orEmpty()
         if (forceAfter != forceBefore && forceReason.isEmpty()) {
             throw InvalidPolicyRequestException("a reason is required to change forcePasswordChangeEnabled")
+        }
+        // 0 and "not set" are the same thing (off), so only a real change needs a reason.
+        val expiryBefore = policy.passwordExpiryDays ?: 0
+        val expiryAfter = request.passwordExpiryDays ?: expiryBefore
+        val expiryReason = request.passwordExpiryReason?.trim().orEmpty()
+        if (expiryAfter != expiryBefore && expiryReason.isEmpty()) {
+            throw InvalidPolicyRequestException("a reason is required to change passwordExpiryDays")
         }
 
         policy.allowedCountries = request.allowedCountries.toCsv()
@@ -82,6 +97,7 @@ class PolicyService(
         policy.lockoutPermanent = request.lockoutPermanent
         policy.multiGroupIpEnabled = switchAfter
         policy.forcePasswordChangeEnabled = forceAfter
+        policy.passwordExpiryDays = expiryAfter.takeIf { it > 0 }
         policy.updatedAt = java.time.Instant.now()
 
         val saved = repository.save(policy)
@@ -111,6 +127,21 @@ class PolicyService(
                     action = if (forceAfter) "policy.force_password_change.enabled" else "policy.force_password_change.disabled",
                     result = AuditResult.SUCCESS,
                     reason = forceReason,
+                    policyScopeApplied = saved.scope.name,
+                ),
+            )
+        }
+
+        if (expiryAfter != expiryBefore) {
+            auditPublisher.publish(
+                AuditEvent(
+                    correlationId = CorrelationId.get(),
+                    tenantId = saved.tenantId,
+                    actorType = if (actorId != null) ActorType.ADMIN else ActorType.SYSTEM,
+                    actorId = actorId ?: "iam-policy-svc",
+                    action = "policy.password_expiry.changed",
+                    result = AuditResult.SUCCESS,
+                    reason = "from $expiryBefore to $expiryAfter days: $expiryReason",
                     policyScopeApplied = saved.scope.name,
                 ),
             )
@@ -170,6 +201,7 @@ class PolicyService(
             lockoutPermanent = tenant?.lockoutPermanent ?: false,
             multiGroupIpEnabled = tenant?.multiGroupIpEnabled ?: false,
             forcePasswordChangeEnabled = tenant?.forcePasswordChangeEnabled ?: false,
+            passwordExpiryDays = tenant?.passwordExpiryDays ?: 0,
         )
     }
 

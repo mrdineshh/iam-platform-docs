@@ -38,6 +38,7 @@ class UserService(
                 passwordHash = request.password?.let { passwordService.hash(it) },
                 role = request.role ?: UserRole.USER,
                 mustChangePassword = request.password != null && request.mustChangePassword,
+                passwordChangedAt = if (request.password != null) clock.instant() else null,
             ),
         )
 
@@ -160,6 +161,7 @@ class UserService(
         enforcePasswordRules(user.tenantId, request.password)
         user.passwordHash = passwordService.hash(request.password)
         user.mustChangePassword = request.mustChangePassword
+        user.passwordChangedAt = clock.instant()
         repository.save(user)
 
         auditPublisher.publish(
@@ -186,11 +188,12 @@ class UserService(
             throw PasswordChangeRefusedException("The current password is not correct.", "CURRENT_PASSWORD_INCORRECT")
         }
         if (request.newPassword == request.currentPassword) {
-            throw PasswordChangeRefusedException("Choose a password that is different from the temporary one.", "SAME_PASSWORD")
+            throw PasswordChangeRefusedException("Choose a password that is different from your current one.", "SAME_PASSWORD")
         }
         enforcePasswordRules(user.tenantId, request.newPassword)
         user.passwordHash = passwordService.hash(request.newPassword)
         user.mustChangePassword = false
+        user.passwordChangedAt = clock.instant()
         repository.save(user)
 
         auditPublisher.publish(
@@ -201,7 +204,7 @@ class UserService(
                 actorId = user.id.toString(),
                 action = "identity.password_changed",
                 result = AuditResult.SUCCESS,
-                reason = "user changed the temporary password",
+                reason = "user replaced their password (temporary or expired)",
             ),
         )
     }
@@ -252,20 +255,39 @@ class UserService(
             user.lockedUntil = null
             repository.save(user)
         }
+        val (mustChange, expired) = passwordChangeNeeded(user, now)
         return VerifyPasswordResponse(
             valid = true, userId = user.id, status = user.status, role = user.role, groupId = user.groupId,
-            mustChangePassword = user.mustChangePassword && forcePasswordChangeOn(user.tenantId),
+            mustChangePassword = mustChange, passwordExpired = expired,
         )
     }
 
-    // Read only for a marked user, so everyone else costs no extra call. Fails CLOSED: if the tenant's switch cannot be read, a marked user
-    // is asked to change the password rather than let through on an unknown setting.
-    private fun forcePasswordChangeOn(tenantId: UUID): Boolean =
-        try {
-            policyClient.securitySettings(tenantId).forcePasswordChangeEnabled
+    /**
+     * After a correct password: must it be replaced before signing in? Returns (temporary password, expired password), at most one of them.
+     *
+     * A temporary password (an administrator set it) counts only while the tenant's switch is on, and FAILS CLOSED: if the settings cannot be read
+     * a marked user is asked to change rather than let through on an unknown setting. Expiry (FR-3.3) is off unless the tenant set N days, and FAILS
+     * OPEN: an unreadable setting never locks everyone out (a policy outage already stops the sign-in at the location step). A user with no recorded
+     * password date gets it recorded now, so their N days start at their first correct sign-in after expiry was switched on.
+     */
+    private fun passwordChangeNeeded(user: UserEntity, now: java.time.Instant): Pair<Boolean, Boolean> {
+        val settings = try {
+            policyClient.securitySettings(user.tenantId)
         } catch (ex: Exception) {
-            true
+            null
         }
+        if (user.mustChangePassword && (settings?.forcePasswordChangeEnabled ?: true)) return true to false
+
+        val days = settings?.passwordExpiryDays ?: 0
+        if (days <= 0) return false to false
+        val changedAt = user.passwordChangedAt
+        if (changedAt == null) {
+            user.passwordChangedAt = now
+            repository.save(user)
+            return false to false
+        }
+        return false to changedAt.plus(Duration.ofDays(days.toLong())).isBefore(now)
+    }
 
     // FR-3.5. The counter is incremented atomically in the database; the lock
     // decision then reads the tenant's threshold. If iam-policy-svc cannot be

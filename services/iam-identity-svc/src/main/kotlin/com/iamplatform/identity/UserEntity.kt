@@ -67,6 +67,10 @@ class UserEntity(
     @Column(name = "must_change_password", nullable = false)
     var mustChangePassword: Boolean = false,
 
+    // When the password was last set or changed (FR-3.3). Null = not recorded yet; the first correct sign-in after expiry is switched on records it.
+    @Column(name = "password_changed_at")
+    var passwordChangedAt: Instant? = null,
+
     @Column(name = "created_at", nullable = false)
     var createdAt: Instant = Instant.now(),
 ) {

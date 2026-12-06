@@ -26,6 +26,8 @@ export function LoginPage() {
   // The "choose a new password" step (shown when an administrator set the password).
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  // Why the new password is being asked for: an administrator-set temporary password, or one past the organization's expiry.
+  const [changeReason, setChangeReason] = useState<"temporary" | "expired">("temporary");
   const [totpCode, setTotpCode] = useState("");
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -120,8 +122,9 @@ export function LoginPage() {
       if (err instanceof UpstreamError) {
         if (err.status === 401) {
           setError("Incorrect email or password.");
-        } else if (err.status === 403 && err.errorCode === "PASSWORD_CHANGE_REQUIRED") {
-          // The password was right but an administrator set it: the person must choose their own before anything else.
+        } else if (err.status === 403 && (err.errorCode === "PASSWORD_CHANGE_REQUIRED" || err.errorCode === "PASSWORD_EXPIRED")) {
+          // The password was right but it must be replaced (an administrator set it, or it has expired) before anything else.
+          setChangeReason(err.errorCode === "PASSWORD_EXPIRED" ? "expired" : "temporary");
           setNewPassword("");
           setConfirmPassword("");
           setStep("change-password");
@@ -281,7 +284,7 @@ export function LoginPage() {
         {step === "change-password" && (
           <>
             <p className="hint">{email}</p>
-            <p>Your administrator set a temporary password. Choose a new password to continue.</p>
+            <p>{changeReason === "expired" ? "Your password has expired. Choose a new password to continue." : "Your administrator set a temporary password. Choose a new password to continue."}</p>
             <label className="login-form__field">
               New password
               <input
