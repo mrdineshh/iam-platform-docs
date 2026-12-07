@@ -29,12 +29,16 @@ class UserService(
         }
         request.password?.let { enforcePasswordRules(request.tenantId, it) }
 
+        val first = request.firstName?.trim()?.takeIf { it.isNotEmpty() }
+        val last = request.lastName?.trim().orEmpty()
         val user = repository.save(
             UserEntity(
                 id = UUID.randomUUID(),
                 tenantId = request.tenantId,
                 email = request.email,
-                displayName = request.displayName,
+                displayName = if (first != null) fullName(first, last) else request.displayName,
+                firstName = first ?: request.displayName.trim().substringBeforeLast(' ', request.displayName.trim()),
+                lastName = if (first != null) last else request.displayName.trim().let { if (it.contains(' ')) it.substringAfterLast(' ') else "" },
                 passwordHash = request.password?.let { passwordService.hash(it) },
                 role = request.role ?: UserRole.USER,
                 mustChangePassword = request.password != null && request.mustChangePassword,
@@ -64,6 +68,31 @@ class UserService(
     // impersonation (iam-tenant-svc's /api/v1/admin/impersonate) is what
     // gets audited.
     fun listUsers(tenantId: UUID): List<UserEntity> = repository.findByTenantId(tenantId)
+
+    /** The person's first and last name, from their profile page. displayName follows ("First Last"). Email is never changed here. */
+    fun updateName(id: UUID, request: UpdateNameRequest): UserEntity {
+        val user = getUser(id)
+        val before = user.displayName
+        user.firstName = request.firstName.trim()
+        user.lastName = request.lastName.trim()
+        user.displayName = fullName(user.firstName!!, user.lastName!!)
+        repository.save(user)
+
+        auditPublisher.publish(
+            AuditEvent(
+                correlationId = CorrelationId.get(),
+                tenantId = user.tenantId,
+                actorType = ActorType.SYSTEM,
+                actorId = "iam-identity-svc",
+                action = "identity.name_changed",
+                result = AuditResult.SUCCESS,
+                reason = "user=${user.id}; '$before' -> '${user.displayName}'".take(480),
+            ),
+        )
+        return user
+    }
+
+    private fun fullName(first: String, last: String): String = listOf(first.trim(), last.trim()).filter { it.isNotEmpty() }.joinToString(" ")
 
     fun updateStatus(id: UUID, request: UpdateStatusRequest): UserEntity {
         val user = getUser(id)

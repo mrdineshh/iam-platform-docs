@@ -1,20 +1,17 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
+import { useNavigate } from "react-router-dom";
 import {
   createUser,
-  deleteUser,
-  reactivateUser,
-  resetUserTwoFactor,
-  suspendUser,
-  unlockUser,
   DEFAULT_GOOGLE_WORKSPACE_LICENSE_SKU_ID,
   GOOGLE_WORKSPACE_LICENSE_PLANS,
   type CreatedUser,
 } from "@/lib/identity";
 import { summarizeTargets } from "@/lib/provisioning";
 import { listTenantUsers, type AdminUserListEntry } from "@/lib/impersonate";
-import { getPolicy, putPolicy, type Policy } from "@/lib/policy";
-import { listGroups, assignUserToGroup, isIpOnly, type Group } from "@/lib/groups";
+import { getPolicy } from "@/lib/policy";
+import { listGroups, isIpOnly, type Group } from "@/lib/groups";
+import { fullName } from "@/lib/userProfile";
 import { getGoogleWorkspaceConfig } from "@/lib/googleWorkspace";
 import { loadSession } from "@/lib/session";
 import { getTenant } from "@/lib/tenant";
@@ -33,28 +30,8 @@ import {
   StatusBadge,
   TableToolbar,
 } from "@/components/ui";
-import { useConfirm, useToast } from "@/components/feedback";
+import { useToast } from "@/components/feedback";
 import { useTable } from "@/lib/useTable";
-import { UserSessionsDialog } from "@/components/UserSessionsDialog";
-import { UserProvisioningDialog } from "@/components/UserProvisioningDialog";
-import { ResetPasswordDialog } from "@/components/ResetPasswordDialog";
-import { UserIpGroupsDialog } from "@/components/UserIpGroupsDialog";
-
-// "" / "true" / "false" rather than boolean | null directly -- an HTML
-// <select> only ever carries a string value, and this third state
-// ("" = inherit from group/tenant policy, AP-4's merge) is a real,
-// meaningfully different choice from an explicit true or false, not an
-// unset default to collapse away.
-type TriState = "" | "true" | "false";
-
-// A real CIDR that matches every IPv4 address -- not "no opinion" (which
-// a null/absent value already means and would just inherit the tenant's
-// restriction), but an explicit, resolvable override: USER scope beats
-// TENANT scope in the merge (AP-4) unless the tenant marks the attribute
-// as a hard cap, in which case nothing, not even this, can unblock them --
-// see docs/DECISIONS.md: that's intentional, a hard cap is meant to be
-// absolute.
-const ALLOW_ANY_IP = "0.0.0.0/0";
 
 // What the tenant's policy currently demands of a new password (FR-3.1).
 interface PasswordRules {
@@ -89,9 +66,11 @@ function firstViolation(password: string, r: PasswordRules): string | null {
 export function UsersPage() {
   const session = loadSession()!;
   const toast = useToast();
-  const confirm = useConfirm();
+  const navigate = useNavigate();
   const [email, setEmail] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [groupId, setGroupId] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"ADMIN" | "USER">("USER");
   const [createInGoogleWorkspace, setCreateInGoogleWorkspace] = useState(true);
@@ -103,13 +82,6 @@ export function UsersPage() {
   const [pending, setPending] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [rules, setRules] = useState<PasswordRules>(DEFAULT_RULES);
-  const [unlockingUserId, setUnlockingUserId] = useState<string | null>(null);
-  const [sessionsFor, setSessionsFor] = useState<{ id: string; label: string } | null>(null);
-  const [provisioningFor, setProvisioningFor] = useState<{ id: string; label: string } | null>(null);
-  const [changingStatusId, setChangingStatusId] = useState<string | null>(null);
-  const [resettingTwoFactorId, setResettingTwoFactorId] = useState<string | null>(null);
-  const [resetPasswordFor, setResetPasswordFor] = useState<{ id: string; label: string } | null>(null);
-  const [ipGroupsFor, setIpGroupsFor] = useState<{ id: string; label: string; current: string[] } | null>(null);
   const [justCreated, setJustCreated] = useState<CreatedUser | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   // What the admin hands to the new user. The password is kept only until this card is closed.
@@ -117,21 +89,7 @@ export function UsersPage() {
 
   const [users, setUsers] = useState<AdminUserListEntry[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
-  // The full policy per user, not just derived flags -- putPolicy fully
-  // overwrites a policy row rather than merging (confirmed in
-  // iam-policy-svc's PolicyService.putPolicy: every field is assigned
-  // unconditionally from the request). Two independent controls on this
-  // page (2FA, "allow any IP") both write to the same USER-scope row, so
-  // each write has to carry the other's current value forward or it
-  // silently wipes it -- keeping the whole object here is what makes
-  // that possible.
-  const [userPolicies, setUserPolicies] = useState<Map<string, Policy | null>>(new Map());
   const [loadingUsers, setLoadingUsers] = useState(true);
-  const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
-  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
-  const [savingGroupUserId, setSavingGroupUserId] = useState<string | null>(null);
-  const [savingMfaUserId, setSavingMfaUserId] = useState<string | null>(null);
-
   async function refreshUsers() {
     setLoadingUsers(true);
     try {
@@ -140,13 +98,7 @@ export function UsersPage() {
         listGroups(session.tenantId, session.token),
       ]);
       setUsers(list);
-      setGroups(groupList);
-      const policies = await Promise.all(
-        list.map((u) => getPolicy(session.tenantId, "USER", u.id, session.token)),
-      );
-      const policyMap = new Map<string, Policy | null>();
-      list.forEach((u, i) => policyMap.set(u.id, policies[i]));
-      setUserPolicies(policyMap);
+      setGroups(groupList.filter((g) => !isIpOnly(g)));
     } catch {
       // Non-fatal -- the create-user form above still works even if this
       // management list can't load.
@@ -179,180 +131,15 @@ export function UsersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Suspending signs the user out at once and suspends them in Google Workspace and
-  // every connected app; reactivating reverses it. Problems downstream never undo it.
-  async function handleSuspend(userId: string, label: string) {
-    const ok = await confirm({
-      title: "Suspend user?",
-      message: `${label} will be signed out right away and cannot sign in until you reactivate them. They are also suspended in Google Workspace and in connected apps.`,
-      confirmLabel: "Suspend user",
-      danger: true,
-    });
-    if (!ok) return;
-    await changeStatus(userId, true);
-  }
-
-  async function changeStatus(userId: string, suspend: boolean) {
-    setChangingStatusId(userId);
-    try {
-      const result = await (suspend ? suspendUser : reactivateUser)(session.tenantId, userId, session.token);
-      const { done, problems } = summarizeTargets(result.targets);
-      const lead = suspend
-        ? `User suspended${result.sessionsEnded > 0 ? ` and signed out of ${result.sessionsEnded} session${result.sessionsEnded === 1 ? "" : "s"}` : ""}.`
-        : "User reactivated.";
-      if (problems.length > 0) toast.error(`${lead} But: ${problems.join(" | ")}`);
-      else toast.success(done ? `${lead} ${done}.` : lead);
-      await refreshUsers();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setChangingStatusId(null);
-    }
-  }
-
-  // Lost-phone recovery: deletes the user's enrolled authenticator. Nobody -- not this admin, not
-  // anyone -- ever sees the old secret or a new one here; the user gets a fresh QR themselves the
-  // next time they sign in needing a code. Doesn't suspend them or touch their sessions.
-  async function handleResetTwoFactor(userId: string, label: string) {
-    const ok = await confirm({
-      title: "Reset two-factor authentication?",
-      message: `${label} will be asked to set up a new authenticator the next time they sign in with a code. Use this if they lost their phone. This does not sign them out or suspend their account.`,
-      confirmLabel: "Reset 2FA",
-      danger: true,
-    });
-    if (!ok) return;
-    setResettingTwoFactorId(userId);
-    try {
-      await resetUserTwoFactor(session.tenantId, userId, session.token);
-      toast.success(`${label}'s two-factor authentication was reset. They'll set up a new one at their next sign-in.`);
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setResettingTwoFactorId(null);
-    }
-  }
-
-  async function handleUnlock(userId: string, label: string) {
-    setUnlockingUserId(userId);
-    try {
-      await unlockUser(session.tenantId, userId, session.token);
-      toast.success(`${label} can sign in again.`);
-      await refreshUsers();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setUnlockingUserId(null);
-    }
-  }
-
-  async function handleDelete(userId: string, label: string) {
-    const ok = await confirm({
-      title: "Delete user?",
-      message: `${label} will be removed from this platform and, if configured, from Google Workspace too. This cannot be undone.`,
-      confirmLabel: "Delete user",
-      danger: true,
-    });
-    if (!ok) return;
-    setDeletingUserId(userId);
-    try {
-      const result = await deleteUser(session.tenantId, userId, session.token);
-      const { problems } = summarizeTargets(result.appProvisioning);
-      if (result.googleWorkspaceError) problems.unshift(`Google Workspace: ${result.googleWorkspaceError}`);
-      if (problems.length > 0) {
-        toast.error(`User deleted here, but not everywhere: ${problems.join(" | ")}`);
-      } else {
-        toast.success("User deleted.");
-      }
-      await refreshUsers();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setDeletingUserId(null);
-    }
-  }
-
-  // Consolidated per-user management (2026-10-26): group, 2FA override,
-  // and "allow any IP" all settable right here on the user they apply to,
-  // instead of needing a separate trip to the Groups page to set a group,
-  // which previously had no per-user 2FA control of its own at all --
-  // only the group-level one existed. Both routes (here, and the Groups
-  // page's own assignUserToGroup) write to the exact same backend field,
-  // so either one keeps the other in sync.
-  async function handleGroupChange(userId: string, groupId: string) {
-    setSavingGroupUserId(userId);
-    try {
-      await assignUserToGroup(session.tenantId, userId, groupId || null, session.token);
-      setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, groupId: groupId || null } : u)));
-      toast.success("OU updated.");
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setSavingGroupUserId(null);
-    }
-  }
-
-  async function handleMfaChange(userId: string, value: TriState) {
-    setSavingMfaUserId(userId);
-    try {
-      const existing = userPolicies.get(userId);
-      const updated = await putPolicy(
-        {
-          tenantId: session.tenantId,
-          scope: "USER",
-          scopeId: userId,
-          allowedCidrs: existing?.allowedCidrs ?? null,
-          blockedCidrs: existing?.blockedCidrs ?? null,
-          allowedCountries: existing?.allowedCountries ?? null,
-          blockedCountries: existing?.blockedCountries ?? null,
-          mfaRequired: value === "" ? null : value === "true",
-        },
-        session.token,
-      );
-      setUserPolicies((prev) => new Map(prev).set(userId, updated));
-      toast.success("2FA setting updated.");
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setSavingMfaUserId(null);
-    }
-  }
-
-  async function toggleAllowAnyIp(userId: string, allow: boolean) {
-    setTogglingUserId(userId);
-    try {
-      const existing = userPolicies.get(userId);
-      const updated = await putPolicy(
-        {
-          tenantId: session.tenantId,
-          scope: "USER",
-          scopeId: userId,
-          // Turning it off clears the override entirely (null), not "set
-          // to empty" -- that's what lets this user fall back to
-          // inheriting whatever the tenant/group policy says next, rather
-          // than permanently pinning an empty allow-list (which would
-          // mean "allow nothing" and lock them out completely).
-          allowedCidrs: allow ? [ALLOW_ANY_IP] : null,
-          blockedCidrs: existing?.blockedCidrs ?? null,
-          allowedCountries: existing?.allowedCountries ?? null,
-          blockedCountries: existing?.blockedCountries ?? null,
-          mfaRequired: existing?.mfaRequired ?? null,
-        },
-        session.token,
-      );
-      setUserPolicies((prev) => new Map(prev).set(userId, updated));
-      toast.success(allow ? "User can now sign in from any IP." : "IP restriction restored.");
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setTogglingUserId(null);
-    }
-  }
-
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!email || !displayName || !password) {
-      setError("Enter an email, display name and a temporary password.");
+    if (!email || !firstName.trim() || !password) {
+      setError("Enter an email, a first name and a temporary password.");
+      return;
+    }
+    if (!groupId) {
+      setError("Choose an OU. Every user must be in one.");
       return;
     }
     const violation = firstViolation(password, rules);
@@ -363,16 +150,19 @@ export function UsersPage() {
     setPending(true);
     try {
       const created = await createUser(
-        session.tenantId, email, displayName, password, role, session.token,
+        session.tenantId, email, fullName(firstName, lastName), password, role, session.token,
         googleWorkspaceConfigured && createInGoogleWorkspace,
         googleWorkspaceLicenseSkuId,
+        { groupId, firstName: firstName.trim(), lastName: lastName.trim() },
       );
       const subdomain = await getTenant(session.tenantId).then((t) => t.subdomain).catch(() => null);
       setHandover({ link: userSignInLink(config.loginPortalUrl, subdomain), email: created.email, password });
       setJustCreated(created);
       setQrDataUrl(await QRCode.toDataURL(created.provisioningUri));
       setEmail("");
-      setDisplayName("");
+      setFirstName("");
+      setLastName("");
+      setGroupId("");
       setPassword("");
       setRole("USER");
       setCreateInGoogleWorkspace(true);
@@ -409,7 +199,7 @@ export function UsersPage() {
     <main className="page">
       <PageHeader
         title="Users"
-        subtitle="Create accounts and manage each person's OU, two-factor requirement, and IP access in one place."
+        subtitle="Click a person to open their profile: name, OU, sign-in rules, apps, password and 2FA."
         actions={
           <button type="button" onClick={() => setShowCreate((v) => !v)}>
             {showCreate ? "Cancel" : "+ Add user"}
@@ -507,8 +297,26 @@ Temporary password: ${handover.password}`)
             </label>
 
             <label className="login-form__field">
-              Display name
-              <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
+              First name
+              <input type="text" value={firstName} onChange={(e) => setFirstName(e.target.value)} required maxLength={127} />
+            </label>
+
+            <label className="login-form__field">
+              Last name
+              <input type="text" value={lastName} onChange={(e) => setLastName(e.target.value)} maxLength={127} />
+            </label>
+
+            <label className="login-form__field">
+              OU
+              <select value={groupId} onChange={(e) => setGroupId(e.target.value)} required>
+                <option value="">Choose an OU…</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+              <span className="field-hint">Every user is in exactly one OU.</span>
             </label>
 
             <label className="login-form__field">
@@ -598,177 +406,64 @@ Temporary password: ${handover.password}`)
           placeholder="Search by name, email, role or OU"
           summary={`${table.filteredCount} of ${table.total} users`}
         />
+        {users.some((u) => !u.groupId) && (
+          <Alert kind="error">
+            {users.filter((u) => !u.groupId).length} user(s) are not in an OU yet. Open each one and choose an OU; they can still sign in meanwhile.
+          </Alert>
+        )}
         <div className="card table-card">
           <table>
             <thead>
               <tr>
                 <SortableTh label="User" sortKey="name" sort={table.sort} onSort={table.toggleSort} />
+                <SortableTh label="OU" sortKey="group" sort={table.sort} onSort={table.toggleSort} />
                 <SortableTh label="Role" sortKey="role" sort={table.sort} onSort={table.toggleSort} />
                 <SortableTh label="Status" sortKey="status" sort={table.sort} onSort={table.toggleSort} />
-                <SortableTh label="OU" sortKey="group" sort={table.sort} onSort={table.toggleSort} />
-                <th>2FA</th>
-                <th title="Exempt from every IP restriction">Any IP</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
               {table.filteredCount === 0 && (
                 <tr className="table-empty-row">
-                  <td colSpan={7}>No users match "{table.query}".</td>
+                  <td colSpan={5}>No users match "{table.query}".</td>
                 </tr>
               )}
-              {table.pageRows.map((u) => {
-                const mfaValue: TriState =
-                  userPolicies.get(u.id)?.mfaRequired === null || userPolicies.get(u.id)?.mfaRequired === undefined
-                    ? ""
-                    : userPolicies.get(u.id)!.mfaRequired
-                      ? "true"
-                      : "false";
-                const anyIpAllowed = userPolicies.get(u.id)?.allowedCidrs?.includes(ALLOW_ANY_IP) ?? false;
-                return (
-                  <tr key={u.id}>
-                    <td>
-                      <div className="cell-user">
-                        <Avatar name={u.displayName} />
-                        <div>
-                          <div className="cell-user__name">{u.displayName}</div>
-                          <div className="cell-user__sub">{u.email}</div>
-                        </div>
+              {table.pageRows.map((u) => (
+                <tr key={u.id} className="table-row--link" onClick={() => navigate(`/users/${u.id}`)}>
+                  <td>
+                    <div className="cell-user">
+                      <Avatar name={u.displayName} />
+                      <div>
+                        <div className="cell-user__name">{u.displayName}</div>
+                        <div className="cell-user__sub">{u.email}</div>
                       </div>
-                    </td>
-                    <td>
-                      <StatusBadge tone={u.role === "ADMIN" ? "info" : "neutral"}>{u.role}</StatusBadge>
-                    </td>
-                    <td>
-                      {u.locked ? (
-                        <StatusBadge tone="danger">{u.permanentlyLocked ? "Locked until unlocked" : "Locked"}</StatusBadge>
-                      ) : (
-                        <StatusBadge tone={u.status === "ACTIVE" ? "success" : "warning"}>
-                          {u.status === "ACTIVE" ? "Active" : "Suspended"}
-                        </StatusBadge>
-                      )}
-                    </td>
-                    <td>
-                      <select
-                        value={u.groupId ?? ""}
-                        disabled={savingGroupUserId === u.id}
-                        onChange={(e) => void handleGroupChange(u.id, e.target.value)}
-                      >
-                        <option value="">No OU</option>
-                        {groups.filter((g) => !isIpOnly(g)).map((g) => (
-                          <option key={g.id} value={g.id}>
-                            {g.name}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <select
-                        value={mfaValue}
-                        disabled={savingMfaUserId === u.id}
-                        onChange={(e) => void handleMfaChange(u.id, e.target.value as TriState)}
-                      >
-                        <option value="">Inherit</option>
-                        <option value="true">Required</option>
-                        <option value="false">Not required</option>
-                      </select>
-                    </td>
-                    <td>
-                      <label className="checkbox-field">
-                        <input
-                          type="checkbox"
-                          checked={anyIpAllowed}
-                          disabled={togglingUserId === u.id}
-                          onChange={(e) => void toggleAllowAnyIp(u.id, e.target.checked)}
-                        />
-                        {anyIpAllowed ? "Allowed" : "Restricted"}
-                      </label>
-                    </td>
-                    <td>
-                      <div className="row-actions">
-                        {u.locked && (
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            disabled={unlockingUserId === u.id}
-                            onClick={() => void handleUnlock(u.id, `${u.displayName}`)}
-                          >
-                            <PendingLabel pending={unlockingUserId === u.id} idle="Unlock" busy="Unlocking…" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          onClick={() => setSessionsFor({ id: u.id, label: `${u.displayName} (${u.email})` })}
-                        >
-                          Sessions
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          onClick={() => setProvisioningFor({ id: u.id, label: `${u.displayName} (${u.email})` })}
-                        >
-                          Apps
-                        </button>
-                        {groups.some(isIpOnly) && (
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            title="The IP-only OUs (for example one per branch) this user belongs to"
-                            onClick={() => setIpGroupsFor({ id: u.id, label: u.displayName, current: u.ipGroupIds ?? [] })}
-                          >
-                            IP groups{(u.ipGroupIds ?? []).length > 0 ? ` (${(u.ipGroupIds ?? []).length})` : ""}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          title="Set a new password for this user"
-                          onClick={() => setResetPasswordFor({ id: u.id, label: u.displayName })}
-                        >
-                          Reset password
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          disabled={resettingTwoFactorId === u.id}
-                          title="Use this if they lost their phone"
-                          onClick={() => void handleResetTwoFactor(u.id, `${u.displayName} (${u.email})`)}
-                        >
-                          <PendingLabel pending={resettingTwoFactorId === u.id} idle="Reset 2FA" busy="Resetting…" />
-                        </button>
-                        {u.status === "ACTIVE" ? (
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            disabled={changingStatusId === u.id}
-                            onClick={() => void handleSuspend(u.id, `${u.displayName} (${u.email})`)}
-                          >
-                            <PendingLabel pending={changingStatusId === u.id} idle="Suspend" busy="Suspending…" />
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            disabled={changingStatusId === u.id}
-                            onClick={() => void changeStatus(u.id, false)}
-                          >
-                            <PendingLabel pending={changingStatusId === u.id} idle="Reactivate" busy="Reactivating…" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn-danger btn-sm"
-                          disabled={deletingUserId === u.id}
-                          onClick={() => void handleDelete(u.id, `${u.displayName} (${u.email})`)}
-                        >
-                          <PendingLabel pending={deletingUserId === u.id} idle="Delete" busy="Deleting…" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                    </div>
+                  </td>
+                  <td>{u.groupId ? groupName(u.groupId) : <StatusBadge tone="warning">No OU</StatusBadge>}</td>
+                  <td>
+                    <StatusBadge tone={u.role === "ADMIN" ? "info" : "neutral"}>{u.role}</StatusBadge>
+                  </td>
+                  <td>
+                    {u.locked ? (
+                      <StatusBadge tone="danger">{u.permanentlyLocked ? "Locked until unlocked" : "Locked"}</StatusBadge>
+                    ) : (
+                      <StatusBadge tone={u.status === "ACTIVE" ? "success" : "warning"}>{u.status === "ACTIVE" ? "Active" : "Suspended"}</StatusBadge>
+                    )}
+                  </td>
+                  <td style={{ textAlign: "right" }}>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/users/${u.id}`);
+                      }}
+                    >
+                      Open
+                    </button>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
           <Pagination
@@ -781,37 +476,6 @@ Temporary password: ${handover.password}`)
           />
         </div>
         </>
-      )}
-      {ipGroupsFor && (
-        <UserIpGroupsDialog
-          userId={ipGroupsFor.id}
-          userLabel={ipGroupsFor.label}
-          ipGroups={groups.filter(isIpOnly)}
-          current={ipGroupsFor.current}
-          onClose={() => setIpGroupsFor(null)}
-          onSaved={() => void refreshUsers()}
-        />
-      )}
-      {resetPasswordFor && (
-        <ResetPasswordDialog
-          userId={resetPasswordFor.id}
-          userLabel={resetPasswordFor.label}
-          onClose={() => setResetPasswordFor(null)}
-        />
-      )}
-      {provisioningFor && (
-        <UserProvisioningDialog
-          userId={provisioningFor.id}
-          userLabel={provisioningFor.label}
-          onClose={() => setProvisioningFor(null)}
-        />
-      )}
-      {sessionsFor && (
-        <UserSessionsDialog
-          userId={sessionsFor.id}
-          userLabel={sessionsFor.label}
-          onClose={() => setSessionsFor(null)}
-        />
       )}
     </main>
   );

@@ -7,7 +7,7 @@ import { findTenantBySubdomain, resolveTenantSubdomain, type Tenant } from "@/li
 import { rememberedTenant } from "@/lib/rememberedTenant";
 
 interface SearchParams {
-  // Dev-only tenant override, passed through so "Sign in again" lands on the same organization.
+  // Dev-only tenant override: picks which organization's logo and colours the page shows.
   tenant?: string;
 }
 
@@ -18,9 +18,8 @@ interface SearchParams {
  */
 export default async function SignedOutPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { tenant: asked } = await searchParams;
-  // No ?tenant= in the address: use the organization this browser last signed in to, so "Sign in again" does not land on another company.
+  // No ?tenant= in the address: brand the page for the organization this browser last signed in to.
   const tenantOverride = asked ?? (await rememberedTenant());
-  const signInAgain = tenantOverride ? `/portal?tenant=${encodeURIComponent(tenantOverride)}` : "/portal";
 
   let tenant: Tenant | null = null;
   try {
@@ -41,9 +40,9 @@ export default async function SignedOutPage({ searchParams }: { searchParams: Pr
         </div>
         <h1>You have been signed out</h1>
         {tenant && <p className="signed-out__sub">Thank you for using {tenant.name}.</p>}
-        <a className="signed-out__button" href={signInAgain}>
-          Sign in again
-        </a>
+        {/* No "sign in again" link on purpose (owner's decision 2026-12-07): it led to our launchpad, whose Google tile opens Gmail before Google
+            knows who the person is, and Google then used the organization's default sign-in system (GRT landed on another product, Akku). */}
+        <p className="signed-out__sub">You can close this tab.</p>
       </div>
     </SplitShell>
   );

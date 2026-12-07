@@ -72,7 +72,7 @@ export function LoginPage() {
         setStep("credentials");
         return;
       }
-      saveSession({ token: result.token, role: result.role ?? "USER", tenantId, tenantName });
+      saveSession({ token: result.token, role: result.role ?? "USER", tenantId, tenantName, email });
       navigate("/");
     } catch (err) {
       if (err instanceof UpstreamError) {

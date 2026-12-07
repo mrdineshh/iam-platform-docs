@@ -52,6 +52,11 @@ data class PutPolicyRequest(
     @field:Size(max = 500)
     val forcePasswordChangeReason: String? = null,
 
+    // USER scope only: extra IP locations for this person, ADDED to the OU's/organization's allowed list. Null = leave unchanged (a caller
+    // that does not know about it never wipes it); an empty list clears it.
+    @field:Size(max = 100)
+    val extraAllowedCidrs: List<String>? = null,
+
     // TENANT scope only (FR-3.3). Null = leave the stored value unchanged; 0 = off; otherwise 1..3650 days. A reason is required when the value CHANGES.
     val passwordExpiryDays: Int? = null,
     @field:Size(max = 500)
@@ -86,6 +91,7 @@ data class PolicyResponse(
     val multiGroupIpEnabled: Boolean,
     val forcePasswordChangeEnabled: Boolean,
     val passwordExpiryDays: Int?,
+    val extraAllowedCidrs: List<String>?,
     val updatedAt: Instant,
 )
 
@@ -118,6 +124,7 @@ fun PolicyEntity.toResponse(): PolicyResponse =
         multiGroupIpEnabled = multiGroupIpEnabled,
         forcePasswordChangeEnabled = forcePasswordChangeEnabled,
         passwordExpiryDays = passwordExpiryDays,
+        extraAllowedCidrs = extraAllowedCidrsList,
         updatedAt = updatedAt,
     )
 

@@ -48,10 +48,12 @@ export async function createUser(
   sessionToken: string,
   createInGoogleWorkspace: boolean = true,
   googleWorkspaceLicenseSkuId: string = DEFAULT_GOOGLE_WORKSPACE_LICENSE_SKU_ID,
+  // Every user is in exactly one OU (required by the server); first/last name build the display name.
+  person: { groupId?: string; firstName?: string; lastName?: string } = {},
 ): Promise<CreatedUser> {
   return http.post<CreatedUser>(
     `${config.tenantSvcUrl}/api/v1/admin/users`,
-    { tenantId, email, displayName, password, role, createInGoogleWorkspace, googleWorkspaceLicenseSkuId },
+    { tenantId, email, displayName, password, role, createInGoogleWorkspace, googleWorkspaceLicenseSkuId, ...person },
     // Longer than the default: creating a user also contacts Google and each connected app.
     { sessionToken, timeoutMs: 60_000 },
   );

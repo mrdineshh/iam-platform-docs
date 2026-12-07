@@ -2720,3 +2720,18 @@ any login work itself.
   credential); `/portal`, the launchpad and its Sign out, the signed-out page, `/saml/signout` and the agent enrollment handoff use it before the default. An explicit `?tenant=` always wins.
   Not changed: the platform default itself (`LOGIN_PORTAL_DEFAULT_TENANT`), which still applies to a browser that has never signed in; removing it would break the demo's bare `/portal` link, so it is the
   owner's call. Tests: 5 new (portal total 101). Rollback: tag `stable-before-tenant-memory`, redeploy the previous portal image; no data change.
+- **2026-12-07 -- App launch URLs can be edited and may contain `{email}` (tenant-svc, portal and console launchpads). Tier 2; from a GRT report.**
+  GRT's Google Workspace tile landed on their other IdP (Akku) because Google uses the domain-wide SSO profile when it does not know the user yet. Root cause and real
+  fix are in GRT's Google Admin (assign our profile to the top-level OU). Backup on our side: an admin can now edit an app's launch URL (own tenant only, https only,
+  `{email}` the only placeholder, reason audited with before/after) and both launchpads put the signed-in person's encoded email in place of `{email}`, so the tile can
+  hand Google the email (for example `AccountChooser?Email={email}&continue=...`). Whether Google then routes by OU is Google's behaviour and must be tested on GRT.
+  The existing app endpoints (groups, trusted device) still do not check that the app id belongs to the caller's tenant; noted as OQ-57. Spec `docs/specs/launch-url-SPEC.md`.
+- **2026-12-07 -- One OU per user, per-user extra IPs and apps on a user profile page, editable first/last name; "IP only" OUs removed. Tier 3 (owner-approved).**
+  Spec `docs/specs/user-profile-and-access-SPEC.md`. Policy V8 `extra_allowed_cidrs` (USER scope, ADDED to the OU's/organization's allowed list; a tenant hard cap and any block still
+  win; never creates a restriction where none applies); OU rules now always apply during the session too (the multi-group switch is retired; both live tenants had it on).
+  Identity V9 first/last name (existing display names split at the last space), `PATCH /users/{id}/name`. Tenant V18 `user_app_grants` (apps given to one person on top of their OU's;
+  counted by the launchpad and the SSO access check), name change with best-effort Google sync, an OU required on create and when moving a user, and the OQ-57 ownership checks on
+  the per-app admin endpoints. Admin console: Users list opens a one-column profile page (Profile, OU, Sign-in rules, Apps, Security, Danger zone); IP-only creation removed.
+  Data migration (owner-approved, dry run shown first): GRT insurancehelpdesk's "Entire Group ip" IPs became extra IPs; Econz jm's two IP-only IPs became jm's own list (exactly the same
+  access); rs moved into OU Ratnesh Test (already allow-any-IP); 6 IP-only OUs made normal; backups in identity_db (`backup_20261207_*`), undo `docs/rollback/ip-only-migration-20261207-undo.sql`.
+  Rollback for the code: tag `stable-before-user-profile`, tagged images, Cloud SQL backup, undo scripts policy-V8 / identity-V9 / tenant-V18.

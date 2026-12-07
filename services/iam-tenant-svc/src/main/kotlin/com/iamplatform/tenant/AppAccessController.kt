@@ -24,9 +24,11 @@ class AppAccessService(
     private val samlSps: SamlSpRepository,
     private val oidcClientGroups: OidcClientGroupRepository,
     private val samlSpGroups: SamlSpGroupRepository,
+    private val userAppGrants: UserAppGrantRepository,
 ) {
     fun check(
         sessionTenantId: UUID, role: RemoteUserRole, groupId: UUID?, appKind: String, appId: UUID, ipGroupIds: List<UUID> = emptyList(),
+        userId: UUID? = null,
     ): AppAccessResponse {
         val kind = appKind.lowercase()
         val appTenantId = when (kind) {
@@ -37,6 +39,8 @@ class AppAccessService(
 
         if (appTenantId != sessionTenantId) return AppAccessResponse(false, "app belongs to another organization")
         if (role == RemoteUserRole.ADMIN) return AppAccessResponse(true)
+        // An app given to this person on their profile page (docs/specs/user-profile-and-access-SPEC.md), on top of their OU's.
+        if (userId != null && userAppGrants.existsByUserIdAndAppKindAndAppId(userId, kind, appId)) return AppAccessResponse(true)
         // The user's main group plus their IP-only groups (those are reported only while the tenant switched multi-group IP on).
         val userGroups = listOfNotNull(groupId) + ipGroupIds
         if (userGroups.isEmpty()) return AppAccessResponse(false, "you are not in a group that has access to this app")
@@ -78,7 +82,7 @@ class AppAccessController(
         val session = adminAccessGuard.requireValidSession(sessionToken)
         val user = identityClient.findUser(session.userId)
             ?: return ResponseEntity.ok(AppAccessResponse(false, "user no longer exists"))
-        val access = appAccessService.check(session.tenantId, user.role, user.groupId, appKind, appId, user.ipGroupIds)
+        val access = appAccessService.check(session.tenantId, user.role, user.groupId, appKind, appId, user.ipGroupIds, session.userId)
         // Only an otherwise-allowed user is checked further, so a denial never reveals more than it already did.
         val deviceDenial = if (access.allowed) trustedDeviceGate.check(session.tenantId, session.userId, appKind, appId, session.deviceId) else null
         val decision = deviceDenial ?: access

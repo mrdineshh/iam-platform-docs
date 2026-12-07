@@ -119,12 +119,21 @@ object PolicyEvaluator {
             ouValue = unionOf(ou?.allowedCidrsList, extraOus.map { it.allowedCidrsList }),
             userValue = user?.allowedCidrsList,
         )
-        if (allowedCidrs.value != null) {
+        // The user's own extra IP locations are ADDED to whichever list applies (docs/specs/user-profile-and-access-SPEC.md). They never create a
+        // restriction where there is none, and an organization hard cap on the allowed list still wins over them.
+        val tenantCapsAllowed = (tenant?.allowedCidrsHardCap ?: false) && tenant?.allowedCidrsList != null
+        val extras = user?.extraAllowedCidrsList
+        val effectiveAllowed = if (allowedCidrs.value != null && extras != null && !tenantCapsAllowed) {
+            (allowedCidrs.value + extras).distinct()
+        } else {
+            allowedCidrs.value
+        }
+        if (effectiveAllowed != null) {
             // An allowedCidrs list exists for this user/OU/tenant -- a
             // missing or unmatched sourceIp both fail closed, same spirit
             // as "never fail open" (AP-2/4.6): no IP to check means deny,
             // not skip the check.
-            if (sourceIp == null || !CidrMatcher.anyMatches(sourceIp, allowedCidrs.value)) {
+            if (sourceIp == null || !CidrMatcher.anyMatches(sourceIp, effectiveAllowed)) {
                 return PolicyEvaluationResult(
                     allowed = false,
                     reason = "source IP is not in allowedCidrs",

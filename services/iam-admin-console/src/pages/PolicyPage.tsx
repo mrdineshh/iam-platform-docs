@@ -6,7 +6,6 @@ import {
   putPolicy,
   setForcePasswordChange,
   setPasswordExpiry,
-  setMultiGroupIp,
   type Policy,
 } from "@/lib/policy";
 import { loadSession } from "@/lib/session";
@@ -24,8 +23,6 @@ type TriState = "" | "true" | "false";
  */
 export function PolicyPage() {
   const confirmReason = useConfirmReason();
-  const [multiGroupIp, setMultiGroupIpState] = useState(false);
-  const [switching, setSwitching] = useState(false);
   const [forcePasswordChange, setForcePasswordChangeState] = useState(false);
   const [switchingForce, setSwitchingForce] = useState(false);
   const [expiryDays, setExpiryDays] = useState(0);
@@ -99,7 +96,6 @@ export function PolicyPage() {
         const policy = await getPolicy(session.tenantId, "TENANT", undefined, session.token);
         if (policy) {
           load(policy);
-          setMultiGroupIpState(policy.multiGroupIpEnabled === true);
           setForcePasswordChangeState(policy.forcePasswordChangeEnabled === true);
           setExpiryDays(policy.passwordExpiryDays ?? 0);
           setExpiryInput(String(policy.passwordExpiryDays ?? 0));
@@ -113,32 +109,6 @@ export function PolicyPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Several IP groups per user (docs/specs/multi-group-ip-SPEC.md). Off by default; with it off everything works exactly as before.
-  async function toggleMultiGroupIp() {
-    const turnOn = !multiGroupIp;
-    const reason = await confirmReason({
-      title: turnOn ? "Turn on several IP groups per user?" : "Turn off several IP groups per user?",
-      message: turnOn
-        ? "A user in several IP-only OUs can sign in from any of their OUs' allowed networks, and is refused from any network that one of their OUs blocks. OU network rules are also checked again while people are signed in, so a session can end if someone moves to a blocked network."
-        : "Sign-in goes back to using only each user's own OU. People's IP-only memberships are kept but not used.",
-      confirmLabel: turnOn ? "Turn on" : "Turn off",
-      danger: !turnOn,
-    });
-    if (!reason) return;
-    setSwitching(true);
-    setError(null);
-    try {
-      const saved = await setMultiGroupIp(session.tenantId, turnOn, reason, session.token);
-      setMultiGroupIpState(saved.multiGroupIpEnabled === true);
-      toast.success(turnOn ? "Several IP groups per user is on." : "Several IP groups per user is off.");
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSwitching(false);
-    }
-  }
-
-  // Temporary passwords (docs/specs/force-password-change-SPEC.md). Off by default; with it off nobody is asked to change anything.
   async function toggleForcePasswordChange() {
     const turnOn = !forcePasswordChange;
     const reason = await confirmReason({
@@ -264,19 +234,6 @@ export function PolicyPage() {
 
       {error && <Alert kind="error">{error}</Alert>}
 
-      {!loading && (
-        <Section
-          title="Several IP groups per user"
-          description="Lets one person belong to several IP-only OUs (for example one per branch). They can sign in from any of those OUs' networks, and a block in any of them refuses the sign-in. Off by default."
-        >
-          <p>
-            Status: <strong>{multiGroupIp ? "On" : "Off"}</strong>
-          </p>
-          <button type="button" className={multiGroupIp ? "btn-secondary" : ""} disabled={switching} onClick={() => void toggleMultiGroupIp()}>
-            <PendingLabel pending={switching} idle={multiGroupIp ? "Turn off" : "Turn on"} busy="Saving…" />
-          </button>
-        </Section>
-      )}
 
       {!loading && (
         <Section

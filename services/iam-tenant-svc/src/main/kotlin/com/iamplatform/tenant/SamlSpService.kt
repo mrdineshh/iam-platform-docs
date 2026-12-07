@@ -69,6 +69,39 @@ class SamlSpService(
         return groupRepository.findBySamlSpId(spId).map { it.groupId }
     }
 
+    /**
+     * Changes the address this app's launchpad tile opens. An administrator may only change their OWN organization's apps (the id alone says
+     * nothing about whose it is), the address is validated (https only, `{email}` the only placeholder) and the change is audited with who made it.
+     */
+    @Transactional
+    fun setLaunchUrl(spId: UUID, tenantId: UUID, rawLaunchUrl: String?, actorId: String, reason: String): SamlSpEntity {
+        val sp = repository.findById(spId).orElseThrow { SamlSpNotFoundException(spId) }
+        if (sp.tenantId != tenantId) throw SamlSpNotFoundException(spId)
+        val cleaned = LaunchUrls.normalize(rawLaunchUrl)
+        val before = sp.launchUrl
+        sp.launchUrl = cleaned
+        repository.save(sp)
+
+        auditPublisher.publish(
+            AuditEvent(
+                correlationId = CorrelationId.get(),
+                tenantId = sp.tenantId,
+                actorType = ActorType.ADMIN,
+                actorId = actorId,
+                action = "saml_sp.launch_url.changed",
+                result = AuditResult.SUCCESS,
+                reason = "${reason.trim()} (app=${sp.name}; before=${before ?: "none"}; after=${cleaned ?: "none"})".take(480),
+            ),
+        )
+        return sp
+    }
+
+    /** OQ-57: an administrator may only change their own organization's apps. Another organization's app answers "not found". */
+    fun requireOwnedBy(spId: UUID, tenantId: UUID) {
+        val sp = repository.findById(spId).orElseThrow { SamlSpNotFoundException(spId) }
+        if (sp.tenantId != tenantId) throw SamlSpNotFoundException(spId)
+    }
+
     @Transactional
     fun setAllowPendingDevice(spId: UUID, allowed: Boolean) {
         val sp = repository.findById(spId).orElseThrow { SamlSpNotFoundException(spId) }

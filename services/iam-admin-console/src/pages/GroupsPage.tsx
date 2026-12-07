@@ -90,12 +90,9 @@ export function GroupsPage() {
     }
     try {
       const created = await createGroup(session.tenantId, newGroupName.trim(), session.token);
-      if (newGroupIpOnly) {
-        await setGroupKind(session.tenantId, created.id, "IP_ONLY", "Created as an IP-only group", session.token);
-      }
+      void created;
       setNewGroupName("");
-      setNewGroupIpOnly(false);
-      toast.success(newGroupIpOnly ? "IP-only OU created." : "OU created.");
+      toast.success("OU created.");
       await refresh(false);
     } catch (err) {
       toast.error(errorMessage(err));
@@ -129,7 +126,6 @@ export function GroupsPage() {
     }
   }
 
-  const [newGroupIpOnly, setNewGroupIpOnly] = useState(false);
 
   // Search box above the OU list: matches an OU's name, ignoring case.
   const [ouQuery, setOuQuery] = useState("");
@@ -156,10 +152,6 @@ export function GroupsPage() {
 
       <form className="inline-form" style={{ marginTop: 0 }} onSubmit={(e) => void handleCreateGroup(e)}>
         <input placeholder="New OU name (e.g. Finance)" value={newGroupName} onChange={(e) => setNewGroupName(e.target.value)} />
-        <label className="checkbox-field" title="An IP-only OU decides which networks its members can sign in from. It gives no app access.">
-          <input type="checkbox" checked={newGroupIpOnly} onChange={(e) => setNewGroupIpOnly(e.target.checked)} />
-          IP only
-        </label>
         <button type="submit">+ Create OU</button>
       </form>
 
@@ -539,14 +531,11 @@ function GroupCard({
           <StatusBadge tone="neutral">{members.length} member{members.length === 1 ? "" : "s"}</StatusBadge>
         </h3>
         <div className="row-actions">
-          <button
-            type="button"
-            className="btn-secondary btn-sm"
-            title={ipOnly ? "Make this an ordinary OU (one per person)" : "Let a person be in several of these OUs, for example one per branch"}
-            onClick={() => void changeKind()}
-          >
-            {ipOnly ? "Make normal OU" : "Make IP only"}
-          </button>
+          {ipOnly && (
+            <button type="button" className="btn-secondary btn-sm" title="Make this an ordinary OU (one per person)" onClick={() => void changeKind()}>
+              Make normal OU
+            </button>
+          )}
           {!ipOnly && (
             <>
               <button type="button" className="btn-secondary btn-sm" disabled={pushingToGoogle} onClick={() => void pushToGoogle()}>

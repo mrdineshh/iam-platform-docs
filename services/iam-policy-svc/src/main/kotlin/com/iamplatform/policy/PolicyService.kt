@@ -36,6 +36,14 @@ class PolicyService(
         if (request.forcePasswordChangeEnabled != null && request.scope != PolicyScope.TENANT) {
             throw InvalidPolicyRequestException("forcePasswordChangeEnabled may only be set on scope=TENANT")
         }
+        request.extraAllowedCidrs?.let { extras ->
+            if (request.scope != PolicyScope.USER) {
+                throw InvalidPolicyRequestException("extraAllowedCidrs may only be set on scope=USER")
+            }
+            extras.firstOrNull { !CidrMatcher.isValid(it) }?.let {
+                throw InvalidPolicyRequestException("'${it.take(60)}' is not a valid IPv4 address or range (for example 182.72.215.2 or 110.235.228.0/24)")
+            }
+        }
         if (request.passwordExpiryDays != null) {
             if (request.scope != PolicyScope.TENANT) {
                 throw InvalidPolicyRequestException("passwordExpiryDays may only be set on scope=TENANT")
@@ -83,6 +91,8 @@ class PolicyService(
         policy.allowedCidrsHardCap = request.allowedCidrsHardCap
         policy.blockedCidrs = request.blockedCidrs.toCsv()
         policy.blockedCidrsHardCap = request.blockedCidrsHardCap
+        // Unchanged unless the request says otherwise, so the existing per-user switches (2FA, "allow any IP") never wipe a person's extra IPs.
+        request.extraAllowedCidrs?.let { extras -> policy.extraAllowedCidrs = extras.map { it.trim() }.distinct().toCsv() }
         policy.mfaRequired = request.mfaRequired
         policy.mfaRequiredHardCap = request.mfaRequiredHardCap
         policy.totpReenrollEveryLogin = request.totpReenrollEveryLogin
@@ -221,9 +231,9 @@ class PolicyService(
     fun evaluate(request: EvaluateRequest): PolicyEvaluationResult {
         val tenantPolicy = repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.TENANT, request.tenantId)
         val multiGroupIp = tenantPolicy?.multiGroupIpEnabled == true
-        // The continuous enforcement point has never applied group rules. It keeps not doing so unless the tenant switched
-        // multi-group IP on, so with the switch off every existing tenant behaves exactly as before.
-        val applyGroups = !request.continuousCheck || multiGroupIp
+        // OU rules apply at sign-in AND during the session (AP-2, FR-4.4), for every tenant (docs/specs/user-profile-and-access-SPEC.md). This used to
+        // depend on the multi-group switch, which both live tenants had already turned on, so for them nothing changes.
+        val applyGroups = true
         val ouPolicy = if (applyGroups) {
             request.ouId?.let { repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.OU, it) }
         } else {

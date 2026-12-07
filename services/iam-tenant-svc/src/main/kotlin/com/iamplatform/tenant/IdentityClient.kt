@@ -24,6 +24,8 @@ data class RemoteUser(
     val status: RemoteUserStatus? = null,
     // The user's IP-only groups, reported only while the tenant's multi-group IP switch is on. They give app access too.
     val ipGroupIds: List<UUID> = emptyList(),
+    val firstName: String? = null,
+    val lastName: String? = null,
 )
 
 data class RemoteUserListEntry(
@@ -38,6 +40,8 @@ data class RemoteUserListEntry(
     val lockedUntil: java.time.Instant? = null,
     val permanentlyLocked: Boolean = false,
     val ipGroupIds: List<UUID> = emptyList(),
+    val firstName: String? = null,
+    val lastName: String? = null,
 )
 
 /** The body iam-identity-svc returns on a 4xx -- only what the console needs to show. */
@@ -59,6 +63,8 @@ data class CreateRemoteUserRequest(
     val role: RemoteUserRole? = null,
     // Every password created through this client is one an administrator (or the platform) chose, so the person must change it at first sign-in.
     val mustChangePassword: Boolean = true,
+    val firstName: String? = null,
+    val lastName: String? = null,
 )
 
 data class CreatedRemoteUser(val id: UUID, val tenantId: UUID, val email: String, val displayName: String, val role: RemoteUserRole)
@@ -121,6 +127,15 @@ class IdentityClient(
             throw UpstreamBadRequestException(body?.message ?: "The request was rejected.", body?.errorCode)
         }
     }
+
+    /** The person's first and last name (identity sets the display name to "First Last"). The admin is gated and audited by UserProfileController. */
+    fun updateName(userId: UUID, firstName: String, lastName: String): RemoteUser =
+        try {
+            client.patch("/api/v1/users/$userId/name", mapOf("firstName" to firstName, "lastName" to lastName), RemoteUser::class.java)
+        } catch (ex: HttpClientErrorException.BadRequest) {
+            val body = runCatching { ex.getResponseBodyAs(UpstreamErrorBody::class.java) }.getOrNull()
+            throw UpstreamBadRequestException(body?.message ?: "The name was not accepted.", body?.errorCode)
+        }
 
     // Admin-initiated unlock after a lockout (FR-3.5); the admin is gated and
     // audited by AdminUserController, not here.

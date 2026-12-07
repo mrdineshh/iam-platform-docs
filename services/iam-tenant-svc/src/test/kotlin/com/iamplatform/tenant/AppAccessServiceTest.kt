@@ -15,7 +15,7 @@ class AppAccessServiceTest {
     private val samlSps = mock<SamlSpRepository>()
     private val oidcGroups = mock<OidcClientGroupRepository>()
     private val samlGroups = mock<SamlSpGroupRepository>()
-    private val service = AppAccessService(oidcClients, samlSps, oidcGroups, samlGroups)
+    private val service = AppAccessService(oidcClients, samlSps, oidcGroups, samlGroups, mock<UserAppGrantRepository>())
 
     private val tenantId = UUID.randomUUID()
     private val pulseId = UUID.randomUUID()

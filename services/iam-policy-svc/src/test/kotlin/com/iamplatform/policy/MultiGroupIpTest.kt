@@ -141,10 +141,10 @@ class MultiGroupIpTest {
     }
 
     @Test
-    fun `continuous enforcement ignores group rules while the switch is off, exactly as before`() {
+    fun `continuous enforcement applies the OU's rules for every tenant now, whatever the old switch says (one OU per user)`() {
         storeTenant(switchOn = false); storeOu(chennai)
         val request = EvaluateRequest(tenantId = tenantId, ouId = chennai.scopeId, country = "IN", sourceIp = "203.0.113.1", continuousCheck = true)
-        assertTrue(service.evaluate(request).allowed)
+        assertFalse(service.evaluate(request).allowed)
     }
 
     @Test

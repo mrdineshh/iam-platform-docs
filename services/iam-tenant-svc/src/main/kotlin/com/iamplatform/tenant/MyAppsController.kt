@@ -35,6 +35,7 @@ class MyAppsController(
     private val samlSpService: SamlSpService,
     private val identityClient: IdentityClient,
     private val adminAccessGuard: AdminAccessGuard,
+    private val userAppGrants: UserAppGrantRepository,
 ) {
     @GetMapping
     fun myApps(
@@ -53,8 +54,14 @@ class MyAppsController(
         } else {
             // Main group plus IP-only groups (reported only while the tenant's multi-group IP switch is on); apps are combined.
             val groupIds = (listOfNotNull(user.groupId) + user.ipGroupIds).distinct()
-            groupIds.flatMap { oidcClientService.listClientsForGroup(it) }.distinctBy { it.id } to
-                groupIds.flatMap { samlSpService.listSamlSpsForGroup(it) }.distinctBy { it.id }
+            // Plus the apps given to this person on their profile page (docs/specs/user-profile-and-access-SPEC.md).
+            val grants = userAppGrants.findByUserId(session.userId)
+            val grantedOidc = grants.filter { it.appKind == UserAppGrantService.OIDC }.map { it.appId }.toSet()
+            val grantedSaml = grants.filter { it.appKind == UserAppGrantService.SAML }.map { it.appId }.toSet()
+            (groupIds.flatMap { oidcClientService.listClientsForGroup(it) } + oidcClientService.listClients(tenantId).filter { it.id in grantedOidc })
+                .distinctBy { it.id } to
+                (groupIds.flatMap { samlSpService.listSamlSpsForGroup(it) } + samlSpService.listSamlSps(tenantId).filter { it.id in grantedSaml })
+                    .distinctBy { it.id }
         }
 
         val tiles = clients.filter { !it.launchUrl.isNullOrBlank() }.map { MyAppTile(it.id, it.name, it.launchUrl!!, "OIDC") } +

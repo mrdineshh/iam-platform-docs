@@ -29,6 +29,22 @@ data class CreateUserRequest(
 
     // True when an administrator sets the password: the person must choose their own at first sign-in (while the tenant switch is on).
     val mustChangePassword: Boolean = false,
+
+    // Optional: when given, displayName is ignored and becomes "firstName lastName".
+    @field:Size(max = 127)
+    val firstName: String? = null,
+    @field:Size(max = 127)
+    val lastName: String? = null,
+)
+
+/** Changing a person's name from their profile page. */
+data class UpdateNameRequest(
+    @field:NotBlank
+    @field:Size(max = 127)
+    val firstName: String,
+
+    @field:Size(max = 127)
+    val lastName: String = "",
 )
 
 data class UpdateStatusRequest(
@@ -123,6 +139,8 @@ data class UserResponse(
     val lockedUntil: Instant? = null,
     val permanentlyLocked: Boolean = false,
     val ipGroupIds: List<UUID> = emptyList(),
+    val firstName: String? = null,
+    val lastName: String? = null,
 )
 
 fun UserEntity.toResponse(): UserResponse =
@@ -138,6 +156,8 @@ fun UserEntity.toResponse(): UserResponse =
         locked = isLockedAt(Instant.now()),
         lockedUntil = lockedUntil?.takeIf { it.isAfter(Instant.now()) },
         permanentlyLocked = permanentlyLocked,
+        firstName = firstName,
+        lastName = lastName,
     )
 
 data class CreateGroupRequest(

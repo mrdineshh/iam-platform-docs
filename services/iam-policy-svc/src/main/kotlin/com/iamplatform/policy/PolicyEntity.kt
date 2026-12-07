@@ -116,6 +116,10 @@ class PolicyEntity(
     @Column(name = "password_expiry_days")
     var passwordExpiryDays: Int? = null,
 
+    // USER scope only: extra IP locations for this one person, ADDED to whichever allowed list applies to them (not a replacement).
+    @Column(name = "extra_allowed_cidrs")
+    var extraAllowedCidrs: String? = null,
+
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Instant = Instant.now(),
 ) {
@@ -127,6 +131,9 @@ class PolicyEntity(
 
     val allowedCidrsList: List<String>?
         get() = allowedCidrs?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
+
+    val extraAllowedCidrsList: List<String>?
+        get() = extraAllowedCidrs?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
 
     val blockedCidrsList: List<String>?
         get() = blockedCidrs?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }

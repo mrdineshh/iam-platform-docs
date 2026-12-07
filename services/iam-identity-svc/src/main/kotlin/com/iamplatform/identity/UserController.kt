@@ -85,6 +85,11 @@ class UserController(
     fun setIpGroups(@PathVariable id: UUID, @Valid @RequestBody request: SetIpGroupsRequest): ResponseEntity<IpGroupsResponse> =
         ResponseEntity.ok(IpGroupsResponse(ipGroupService.setUserGroups(id, request.groupIds!!)))
 
+    // The person's first and last name (admin-initiated; the admin is gated and audited at iam-tenant-svc's proxy).
+    @PatchMapping("/{id}/name")
+    fun updateName(@PathVariable id: UUID, @Valid @RequestBody request: UpdateNameRequest): ResponseEntity<UserResponse> =
+        ResponseEntity.ok(userService.updateName(id, request).toResponse())
+
     @PatchMapping("/{id}/password")
     fun setPassword(
         @PathVariable id: UUID,

@@ -238,3 +238,18 @@ the BRD at the time; BRD Section 5.5 (FR-5.1..5.13) is the source of truth.
 - **OQ-55 -- No warning before expiry in this build.** People find out at sign-in. A banner "your password expires in 7 days" is a later addition if wanted.
 - **OQ-56 -- Administrators are subject to expiry too.** They change it through the same step. There is no exemption (an expired administrator who cannot be reached would
   need another administrator to reset the password).
+
+## App endpoints (found 2026-12-07 while adding launch-URL editing)
+
+- **OQ-57 -- The existing per-app admin endpoints (`/groups`, `/trusted-device`, `/pending-device` on OIDC clients and SAML SPs) check that the caller is an
+  admin of the tenant in the query string, but not that the app id belongs to that tenant.** An admin of one organization who learned another organization's app
+  id could change that app's group assignment or device rule. The new launch-URL endpoint does check ownership. Fixing the older ones is a small change; flagged
+  here rather than changed silently because it touches access control (Tier 3).
+
+## User profile and access (docs/specs/user-profile-and-access-SPEC.md), raised 2026-12-07
+
+- **OQ-58 -- Name changes are also sent to Google Workspace** (best effort; the platform name always changes, a Google failure is reported). Default taken: yes, for users on the
+  tenant's synced Google domain.
+- **OQ-59 -- Any tenant admin may give a person extra apps.** Revisit when the super admin / custom roles work (FR-7.2-7.4) is decided.
+- **OQ-60 -- Extra IP locations have no expiry.** A dated "temporary trip" option is not built.
+- **OQ-57 -- resolved 2026-12-07:** the per-app admin endpoints now refuse another organization's app.

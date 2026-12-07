@@ -20,6 +20,7 @@ import {
 } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/feedback";
 import { AppProvisioningPanel } from "@/components/AppProvisioningPanel";
+import { LaunchUrlEditor } from "@/components/LaunchUrlEditor";
 import { useTable } from "@/lib/useTable";
 
 // A few enterprise/dev tools that plausibly support a custom OIDC login
@@ -229,10 +230,7 @@ export function ClientsPage() {
                             <strong>Redirect URIs</strong>
                             <p>{app.oidc.redirectUris.join(", ")}</p>
                           </div>
-                          <div>
-                            <strong>Launch URL</strong>
-                            <p>{app.oidc.launchUrl ?? <em>none</em>}</p>
-                          </div>
+                          <LaunchUrlEditor kind="oidc-clients" appId={app.id} initial={app.oidc.launchUrl} />
                         </div>
                         <AppGroupAssignment kind="oidc-clients" appId={app.id} groups={groups} />
                         <TrustedDeviceSwitch kind="oidc-clients" appId={app.id} initial={app.oidc.requireTrustedDevice ?? false} initialPending={app.oidc.allowPendingDevice ?? false} />
@@ -252,10 +250,7 @@ export function ClientsPage() {
                             <strong>ACS URL</strong>
                             <p>{app.saml.acsUrl}</p>
                           </div>
-                          <div>
-                            <strong>Launch URL</strong>
-                            <p>{app.saml.launchUrl ?? <em>none</em>}</p>
-                          </div>
+                          <LaunchUrlEditor kind="saml-sps" appId={app.id} initial={app.saml.launchUrl} />
                         </div>
                         <AppGroupAssignment kind="saml-sps" appId={app.id} groups={groups} />
                         <TrustedDeviceSwitch kind="saml-sps" appId={app.id} initial={app.saml.requireTrustedDevice ?? false} initialPending={app.saml.allowPendingDevice ?? false} />

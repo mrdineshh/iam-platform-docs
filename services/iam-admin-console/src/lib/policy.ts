@@ -35,6 +35,8 @@ export interface Policy {
   forcePasswordChangeEnabled?: boolean;
   /** Tenant scope only: after how many days a password must be replaced (FR-3.3). null or 0 = off. */
   passwordExpiryDays?: number | null;
+  /** USER scope only: extra IP locations for this person, ADDED to the OU's/organization's list. */
+  extraAllowedCidrs?: string[] | null;
   updatedAt: string;
 }
 
@@ -71,6 +73,8 @@ export interface PutPolicyRequest {
   /** Leave out to keep the stored value; 0 = off; a change needs passwordExpiryReason. */
   passwordExpiryDays?: number;
   passwordExpiryReason?: string;
+  /** USER scope only. Leave out to keep the stored list; an empty list clears it. */
+  extraAllowedCidrs?: string[];
 }
 
 /** Platform defaults, mirroring iam-policy-svc's SecuritySettingsResponse. */

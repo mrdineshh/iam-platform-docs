@@ -35,6 +35,13 @@ class UserEntity(
     @Column(name = "display_name", nullable = false)
     var displayName: String,
 
+    // Editable on the profile page; displayName is always "firstName lastName" once either is set through it.
+    @Column(name = "first_name")
+    var firstName: String? = null,
+
+    @Column(name = "last_name")
+    var lastName: String? = null,
+
     @Column(name = "password_hash")
     var passwordHash: String? = null,
 
