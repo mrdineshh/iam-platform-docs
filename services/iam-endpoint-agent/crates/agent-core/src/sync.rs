@@ -12,7 +12,8 @@ use crate::local_log::LocalEventSink;
 use crate::api_client::{AgentEvent, ApiError, DevicePolicyResponse, HeartbeatRequest};
 use crate::policy_state::{PolicyCache, RejectReason};
 use crate::browser_block::BrowserBlockController;
-use crate::policy_verifier::{verify_policy, BrowserControlsVerdict, PolicyVerificationError};
+use crate::allowed_domains::{AllowedDomainsManager, Outcome as DomainsOutcome};
+use crate::policy_verifier::{verify_policy, AllowedDomainsVerdict, BrowserControlsVerdict, PolicyVerificationError};
 use crate::posture::{PostureCollector, PostureSignals};
 use crate::secure_storage::PolicyStore;
 use std::future::Future;
@@ -82,6 +83,9 @@ pub struct SyncEngine<B: Backend, C: PostureCollector> {
     last_browser_block: Option<bool>,
     /// So a bad browser-controls signature is reported once, not on every tick.
     browser_controls_invalid_reported: bool,
+    /// The console-managed allowed email domains (docs/specs/console-allowed-domains-SPEC.md). Without one the block is ignored.
+    allowed_domains: Option<AllowedDomainsManager>,
+    allowed_domains_invalid_reported: bool,
 }
 
 impl<B: Backend, C: PostureCollector> SyncEngine<B, C> {
@@ -102,6 +106,8 @@ impl<B: Backend, C: PostureCollector> SyncEngine<B, C> {
             browser_block: None,
             last_browser_block: None,
             browser_controls_invalid_reported: false,
+            allowed_domains: None,
+            allowed_domains_invalid_reported: false,
         })
     }
 
@@ -114,6 +120,12 @@ impl<B: Backend, C: PostureCollector> SyncEngine<B, C> {
     /// Lets the administrator's central switch for the personal Microsoft sign-in block take effect on this laptop.
     pub fn with_browser_block(mut self, controller: std::sync::Arc<dyn BrowserBlockController>) -> Self {
         self.browser_block = Some(controller);
+        self
+    }
+
+    /// Lets the administrator's console-managed list of allowed email domains take effect on this laptop's browsers.
+    pub fn with_allowed_domains(mut self, manager: AllowedDomainsManager) -> Self {
+        self.allowed_domains = Some(manager);
         self
     }
 
@@ -145,7 +157,10 @@ impl<B: Backend, C: PostureCollector> SyncEngine<B, C> {
                 outcome = TickOutcome::SyncFailed;
             }
             Ok(raw) => match self.verify_and_accept(raw, now) {
-                Ok(controls) => self.apply_browser_controls(controls).await,
+                Ok((controls, domains)) => {
+                    self.apply_browser_controls(controls).await;
+                    self.apply_allowed_domains(domains).await;
+                }
                 Err(reason) => {
                     tracing::error!(%reason, "rejecting device policy");
                     self.report("agent.policy_rejected", "CRITICAL", &reason).await;
@@ -225,12 +240,13 @@ impl<B: Backend, C: PostureCollector> SyncEngine<B, C> {
 
     /// Returns what the policy's browser controls said, but ONLY for a policy the cache really took: a replayed, rolled-back or
     /// expired policy must not switch anything.
-    fn verify_and_accept(&mut self, raw: DevicePolicyResponse, now: i64) -> Result<BrowserControlsVerdict, String> {
+    fn verify_and_accept(&mut self, raw: DevicePolicyResponse, now: i64) -> Result<(BrowserControlsVerdict, AllowedDomainsVerdict), String> {
         let verified = verify_policy(raw, &self.config.transit_public_key_base64, self.config.tenant_id, self.config.device_id)
             .map_err(|e: PolicyVerificationError| e.to_string())?;
         let controls = verified.browser_controls().clone();
+        let domains = verified.allowed_domains().clone();
         self.cache.accept(verified, now).map_err(|r: RejectReason| format!("{r:?}"))?;
-        Ok(controls)
+        Ok((controls, domains))
     }
 
     /// Makes the browsers match the administrator's signed choice. Acts only when the choice differs from what was last applied
@@ -268,6 +284,38 @@ impl<B: Backend, C: PostureCollector> SyncEngine<B, C> {
                         self.report("agent.browser_block_failed", "ERROR", &err).await;
                     }
                 }
+            }
+        }
+    }
+
+    /// Makes Chrome and Edge's allowed sign-in domains match the signed choice. An older platform, a tenant that does not manage a list,
+    /// and a block that does not verify change nothing; a bad one is reported once. A failure is reported and retried on the next tick.
+    async fn apply_allowed_domains(&mut self, verdict: AllowedDomainsVerdict) {
+        let Some(mut manager) = self.allowed_domains.take() else { return };
+        match &verdict {
+            AllowedDomainsVerdict::Invalid(reason) => {
+                if !self.allowed_domains_invalid_reported {
+                    self.allowed_domains_invalid_reported = true;
+                    tracing::error!(%reason, "ignoring allowed email domains that did not verify");
+                    self.report("agent.allowed_domains_rejected", "WARNING", reason).await;
+                }
+            }
+            _ => self.allowed_domains_invalid_reported = false,
+        }
+        let outcome = manager.reconcile(&verdict);
+        self.allowed_domains = Some(manager);
+        match outcome {
+            DomainsOutcome::Nothing => {}
+            DomainsOutcome::Applied { source, domains } => {
+                let text = format!("allowed email domains for browser sign-in set from the {} ({} domain(s)): Chrome and Edge", source.label(), domains);
+                self.report("agent.allowed_domains_applied", "INFO", &text).await;
+            }
+            DomainsOutcome::Cleared => {
+                self.report("agent.allowed_domains_cleared", "INFO", "browser sign-in restriction removed in Chrome and Edge (only values this agent wrote)").await;
+            }
+            DomainsOutcome::Failed(err) => {
+                tracing::error!(%err, "could not change the allowed email domains");
+                self.report("agent.allowed_domains_failed", "ERROR", &err).await;
             }
         }
     }

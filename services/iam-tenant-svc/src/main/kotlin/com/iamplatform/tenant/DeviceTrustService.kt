@@ -662,6 +662,21 @@ class DeviceTrustService(
                 .toByteArray(Charsets.UTF_8),
         )
 
+        // A tenant that manages its allowed email domains from the console gets them in a third, separately signed block. A tenant
+        // that does not gets nothing new at all (no extra signature, no extra field value), so nothing changes for it.
+        val managedDomains = browserControls.allowedIdentityDomains(tenantId)
+        val allowedDomains = managedDomains?.let { domains ->
+            SignedAllowedDomains(
+                managed = true,
+                domains = domains,
+                signature = transitClient.sign(
+                    "device-policy",
+                    DevicePolicyCanonical.encodeAllowedDomains(tenantId, deviceId, policyId, policyVersion, now, expiresAt, true, domains)
+                        .toByteArray(Charsets.UTF_8),
+                ),
+            )
+        }
+
         return DevicePolicyResponse(
             tenantId = tenantId,
             deviceId = deviceId,
@@ -676,6 +691,7 @@ class DeviceTrustService(
             applications = apps,
             signature = signature,
             browserControls = SignedBrowserControls(blockPersonalMicrosoft, controlsSignature),
+            allowedDomains = allowedDomains,
         )
     }
 

@@ -4,12 +4,14 @@ import {
   DEFAULT_MIN_PASSWORD_LENGTH,
   getPolicy,
   putPolicy,
+  setForcePasswordChange,
+  setPasswordExpiry,
   type Policy,
 } from "@/lib/policy";
 import { loadSession } from "@/lib/session";
 import { UpstreamError } from "@/lib/http";
 import { Alert, PageHeader, PendingLabel, SkeletonRows } from "@/components/ui";
-import { useToast } from "@/components/feedback";
+import { useConfirmReason, useToast } from "@/components/feedback";
 
 type TriState = "" | "true" | "false";
 
@@ -20,6 +22,12 @@ type TriState = "" | "true" | "false";
  * field the engine stores at TENANT scope is loaded here and sent back.
  */
 export function PolicyPage() {
+  const confirmReason = useConfirmReason();
+  const [forcePasswordChange, setForcePasswordChangeState] = useState(false);
+  const [switchingForce, setSwitchingForce] = useState(false);
+  const [expiryDays, setExpiryDays] = useState(0);
+  const [expiryInput, setExpiryInput] = useState("0");
+  const [savingExpiry, setSavingExpiry] = useState(false);
   const session = loadSession()!;
   const toast = useToast();
   const [loading, setLoading] = useState(true);
@@ -86,7 +94,12 @@ export function PolicyPage() {
         // No policy stored yet at TENANT scope is a normal state (fresh
         // tenant): the form just starts at the platform defaults.
         const policy = await getPolicy(session.tenantId, "TENANT", undefined, session.token);
-        if (policy) load(policy);
+        if (policy) {
+          load(policy);
+          setForcePasswordChangeState(policy.forcePasswordChangeEnabled === true);
+          setExpiryDays(policy.passwordExpiryDays ?? 0);
+          setExpiryInput(String(policy.passwordExpiryDays ?? 0));
+        }
       } catch (err) {
         setError(errorMessage(err));
       } finally {
@@ -95,6 +108,62 @@ export function PolicyPage() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function toggleForcePasswordChange() {
+    const turnOn = !forcePasswordChange;
+    const reason = await confirmReason({
+      title: turnOn ? "Require a new password at first sign-in?" : "Stop requiring a new password at first sign-in?",
+      message: turnOn
+        ? "People whose password an administrator created or reset will have to choose their own password the first time they sign in with it. Users created before this feature are not asked."
+        : "People will no longer be asked to replace a temporary password. Anyone not yet asked can sign in with it as before.",
+      confirmLabel: turnOn ? "Turn on" : "Turn off",
+      danger: !turnOn,
+    });
+    if (!reason) return;
+    setSwitchingForce(true);
+    setError(null);
+    try {
+      const saved = await setForcePasswordChange(session.tenantId, turnOn, reason, session.token);
+      setForcePasswordChangeState(saved.forcePasswordChangeEnabled === true);
+      toast.success(turnOn ? "A new password is now required at first sign-in." : "A new password is no longer required at first sign-in.");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSwitchingForce(false);
+    }
+  }
+
+  // Password expiry (FR-3.3, docs/specs/password-expiry-SPEC.md). 0 = off. Takes effect at each person's next sign-in.
+  async function saveExpiry() {
+    const days = Number(expiryInput);
+    if (!Number.isInteger(days) || days < 0 || days > 3650) {
+      setError("Days must be a whole number from 0 (off) to 3650.");
+      return;
+    }
+    if (days === expiryDays) return;
+    const reason = await confirmReason({
+      title: days === 0 ? "Turn off password expiry?" : `Expire passwords after ${days} days?`,
+      message:
+        days === 0
+          ? "Passwords will no longer expire."
+          : "People whose password is older than this will have to choose a new one the next time they sign in. Anyone whose password age is not recorded yet starts counting from their next sign-in.",
+      confirmLabel: days === 0 ? "Turn off" : "Save",
+      danger: days === 0,
+    });
+    if (!reason) return;
+    setSavingExpiry(true);
+    setError(null);
+    try {
+      const saved = await setPasswordExpiry(session.tenantId, days, reason, session.token);
+      setExpiryDays(saved.passwordExpiryDays ?? 0);
+      setExpiryInput(String(saved.passwordExpiryDays ?? 0));
+      toast.success(days === 0 ? "Password expiry is off." : `Passwords now expire after ${days} days.`);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSavingExpiry(false);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -164,6 +233,47 @@ export function PolicyPage() {
       />
 
       {error && <Alert kind="error">{error}</Alert>}
+
+
+      {!loading && (
+        <Section
+          title="New password at first sign-in"
+          description="When an administrator creates a user or resets a password, the user must choose their own password the first time they sign in with it. Off by default."
+        >
+          <p>
+            Status: <strong>{forcePasswordChange ? "On" : "Off"}</strong>
+          </p>
+          <button type="button" className={forcePasswordChange ? "btn-secondary" : ""} disabled={switchingForce} onClick={() => void toggleForcePasswordChange()}>
+            <PendingLabel pending={switchingForce} idle={forcePasswordChange ? "Turn off" : "Turn on"} busy="Saving…" />
+          </button>
+        </Section>
+      )}
+
+      {!loading && (
+        <Section
+          title="Password expiry"
+          description="Make people choose a new password after this many days. They are asked at their next sign-in once their password is older than this. 0 turns it off (the default)."
+        >
+          <p>
+            Status: <strong>{expiryDays > 0 ? `Expires after ${expiryDays} days` : "Off"}</strong>
+          </p>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <label htmlFor="expiry-days">Days</label>
+            <input
+              id="expiry-days"
+              type="number"
+              min={0}
+              max={3650}
+              value={expiryInput}
+              onChange={(e) => setExpiryInput(e.target.value)}
+              style={{ width: 110 }}
+            />
+            <button type="button" disabled={savingExpiry} onClick={() => void saveExpiry()}>
+              <PendingLabel pending={savingExpiry} idle="Save" busy="Saving…" />
+            </button>
+          </div>
+        </Section>
+      )}
 
       {loading ? (
         <SkeletonRows rows={5} />

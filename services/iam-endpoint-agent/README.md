@@ -28,6 +28,13 @@ Tested on a real Windows 11 laptop against the live platform unless marked other
   is unreachable. The console marks a device Offline after 15 minutes of silence.
 - **Browser sign-in restriction**: Chrome and Edge only accept accounts from `allowed_identity_domains` (enterprise policy,
   no TLS inspection). Google's block of an account outside the list was seen on the test laptop.
+- **Allowed email domains managed from the Admin Console** (0.3.6+): the list of email domains Chrome and Edge accept for sign-in is no
+  longer fixed in the installer. An administrator sets it per organization on the Endpoint Security page; it reaches the laptop in
+  the signed device policy (its own block, `iam-allowed-domains-v1`) and replaces the installer's list. An empty list switches the
+  restriction off, and doing so removes only the registry values this agent wrote, and only while they still hold exactly what it
+  wrote. While the organization sets no list, the installer's list applies as before. What was last written is remembered in
+  `allowed-domains.json` in the data folder, so a restart does not bring the installer list back. A block that fails its signature
+  is ignored and reported (`agent.allowed_domains_rejected`). Agents older than 0.3.6 ignore the list.
 - **Personal Microsoft accounts blocked on the web, from one central switch** (0.3.5+): an administrator turns "Block personal
   Microsoft (Outlook) sign-in in Chrome and Edge" on or off in the Admin Console (Endpoint Security); it is OFF by default. The setting
   travels in the signed device policy as its own signed block (`iam-browser-controls-v1`), so older agents are unaffected. When on, the

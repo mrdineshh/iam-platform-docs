@@ -76,4 +76,73 @@ class BrowserControlsServiceTest {
         service.setBlockPersonalMicrosoft(tenantId, true, "admin-1", "test reason", null)
         verify(audit, times(1)).publish(any())
     }
+
+    // ---- console-managed allowed email domains
+
+    private fun domainsRow(value: String?) {
+        whenever(repo.findById(tenantId)).thenReturn(Optional.of(TenantBrowserControlsEntity(tenantId, false, allowedIdentityDomains = value)))
+    }
+
+    @Test
+    fun `a tenant that never set a list is not managed`() {
+        assertEquals(null, service.allowedIdentityDomains(tenantId))
+        domainsRow(null)
+        assertEquals(null, service.allowedIdentityDomains(tenantId))
+    }
+
+    @Test
+    fun `an empty stored list is managed and empty, a stored list is read back`() {
+        domainsRow("")
+        assertEquals(emptyList(), service.allowedIdentityDomains(tenantId))
+        domainsRow("a.com,b.org")
+        assertEquals(listOf("a.com", "b.org"), service.allowedIdentityDomains(tenantId))
+    }
+
+    @Test
+    fun `setting a list stores it cleaned and sorted and audits the admin with before and after`() {
+        service.setAllowedDomains(tenantId, listOf(" Econz.NET ", "demo.econz.net", "econz.net", ""), "admin-1", "new customer domains", "1.2.3.4")
+
+        verify(repo).save(argThat<TenantBrowserControlsEntity> { allowedIdentityDomains == "demo.econz.net,econz.net" && updatedBy == "admin-1" })
+        verify(audit).publish(
+            argThat<AuditEvent> {
+                action == "tenant.allowed_domains.changed" && actorId == "admin-1" &&
+                    reason!!.startsWith("new customer domains") && reason!!.contains("before=not managed") && reason!!.contains("[demo.econz.net, econz.net]")
+            },
+        )
+    }
+
+    @Test
+    fun `an empty list is accepted as managed-and-empty`() {
+        service.setAllowedDomains(tenantId, emptyList(), "admin-1", "turn it off", null)
+        verify(repo).save(argThat<TenantBrowserControlsEntity> { allowedIdentityDomains == "" })
+    }
+
+    @Test
+    fun `saving the same list again changes and records nothing`() {
+        domainsRow("a.com")
+        service.setAllowedDomains(tenantId, listOf("A.com"), "admin-1", "again", null)
+        verify(repo, never()).save(any<TenantBrowserControlsEntity>())
+        verify(audit, never()).publish(any())
+    }
+
+    @Test
+    fun `a bad domain is refused by name and nothing is saved`() {
+        for (bad in listOf("nodot", "a b.com", "evil.com/path", "*.econz.net", "x@econz.net", "-a.com", "a..com", "https://a.com")) {
+            val ex = kotlin.test.assertFailsWith<InvalidDomainException>(bad) { service.setAllowedDomains(tenantId, listOf("ok.com", bad), "a", "r", null) }
+            assertTrue(ex.message!!.contains(bad.take(10)))
+        }
+        verify(repo, never()).save(any<TenantBrowserControlsEntity>())
+    }
+
+    @Test
+    fun `stopping console management returns to the installer list and is audited, once`() {
+        domainsRow("a.com")
+        service.resetAllowedDomains(tenantId, "admin-1", "back to installer", null)
+        verify(repo).save(argThat<TenantBrowserControlsEntity> { allowedIdentityDomains == null })
+        verify(audit).publish(argThat<AuditEvent> { action == "tenant.allowed_domains.reset_to_installer" && reason!!.contains("was [a.com]") })
+
+        domainsRow(null)
+        service.resetAllowedDomains(tenantId, "admin-1", "again", null)
+        verify(audit, times(1)).publish(any())
+    }
 }

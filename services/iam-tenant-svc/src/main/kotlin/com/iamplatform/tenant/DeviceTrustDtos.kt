@@ -174,10 +174,14 @@ data class DevicePolicyResponse(
     val signature: String,
     // Tenant-wide browser controls, signed separately so the signature above is unchanged for agents that predate them.
     val browserControls: SignedBrowserControls? = null,
+    val allowedDomains: SignedAllowedDomains? = null,
 )
 
 /** The browser controls an agent should apply, with a signature over their own canonical string (DevicePolicyCanonical). */
 data class SignedBrowserControls(val blockPersonalMicrosoft: Boolean, val signature: String)
+
+/** The email domains an agent should allow for browser sign-in; present only when the tenant manages the list from the console. */
+data class SignedAllowedDomains(val managed: Boolean, val domains: List<String>, val signature: String)
 
 // GET /devices/{id}/events -- the device's activity timeline in the Admin Console. Newest first.
 data class DeviceEventResponse(

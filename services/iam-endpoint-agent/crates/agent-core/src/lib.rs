@@ -8,6 +8,7 @@
 //! ([`enrollment::BrowserLauncher`], [`key_provider::KeyProvider`]).
 
 pub mod agent;
+pub mod allowed_domains;
 pub mod api_client;
 pub mod browser_block;
 pub mod browser_policy;

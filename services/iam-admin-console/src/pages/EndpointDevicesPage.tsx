@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
-  agentOlderThan, approveDevice, BROWSER_CONTROLS_MIN_AGENT, decommissionDevice, getBrowserControls, getLoginRule, grantComplianceException, listDeviceEvents, removeComplianceException, setBrowserControls, setLoginRule, listDevices, rejectDevice, revokeDevice, suspendDevice, type DeviceEvent, type DeviceSummary, type PostureSignals,
+  agentOlderThan, approveDevice, ALLOWED_DOMAINS_MIN_AGENT, BROWSER_CONTROLS_MIN_AGENT, decommissionDevice, getBrowserControls, getLoginRule, grantComplianceException, listDeviceEvents, removeComplianceException, setBrowserControls, setLoginRule, listDevices, rejectDevice, revokeDevice, suspendDevice, type DeviceEvent, type DeviceSummary, type PostureSignals,
 } from "@/lib/devices";
 import { listTenantUsers, type AdminUserListEntry } from "@/lib/impersonate";
 import { loadSession } from "@/lib/session";
 import { UpstreamError } from "@/lib/http";
 import { Alert, EmptyState, PageHeader, PendingLabel, SkeletonRows, StatusBadge, TableToolbar } from "@/components/ui";
 import { useConfirmReason, useToast } from "@/components/feedback";
+import { AllowedDomainsCard } from "@/components/AllowedDomainsCard";
 
 /**
  * Endpoint Device Trust spec Section 13 ("Endpoint Security dashboard" +
@@ -166,9 +167,9 @@ export function EndpointDevicesPage() {
   }
 
   // Laptops that would ignore the browser switch because their agent predates it (removed devices do not count).
-  function laptopsOnOlderAgents(): number {
+  function laptopsOnOlderAgents(minimum: string = BROWSER_CONTROLS_MIN_AGENT): number {
     return (allDevices ?? []).filter(
-      (d) => !["DECOMMISSIONED", "REVOKED", "REJECTED"].includes(d.lifecycleStatus) && agentOlderThan(d.agentVersion, BROWSER_CONTROLS_MIN_AGENT),
+      (d) => !["DECOMMISSIONED", "REVOKED", "REJECTED"].includes(d.lifecycleStatus) && agentOlderThan(d.agentVersion, minimum),
     ).length;
   }
 
@@ -370,6 +371,8 @@ export function EndpointDevicesPage() {
           </p>
         </div>
       )}
+
+      <AllowedDomainsCard olderAgents={laptopsOnOlderAgents(ALLOWED_DOMAINS_MIN_AGENT)} />
 
       {loginRule !== null && (
         <div className="table-card" style={{ padding: "14px 18px", marginBottom: 14 }}>

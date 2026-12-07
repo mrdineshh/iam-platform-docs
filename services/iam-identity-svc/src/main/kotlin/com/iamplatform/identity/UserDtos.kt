@@ -26,6 +26,25 @@ data class CreateUserRequest(
 
     // Added for Service 14 (iam-admin-console). Defaults to USER.
     val role: UserRole? = null,
+
+    // True when an administrator sets the password: the person must choose their own at first sign-in (while the tenant switch is on).
+    val mustChangePassword: Boolean = false,
+
+    // Optional: when given, displayName is ignored and becomes "firstName lastName".
+    @field:Size(max = 127)
+    val firstName: String? = null,
+    @field:Size(max = 127)
+    val lastName: String? = null,
+)
+
+/** Changing a person's name from their profile page. */
+data class UpdateNameRequest(
+    @field:NotBlank
+    @field:Size(max = 127)
+    val firstName: String,
+
+    @field:Size(max = 127)
+    val lastName: String = "",
 )
 
 data class UpdateStatusRequest(
@@ -49,6 +68,19 @@ data class SetPasswordRequest(
     @field:NotBlank
     @field:Size(min = 8)
     val password: String,
+
+    // True for an administrator-set password (a temporary one). Default false: a caller that does not know about it never marks anyone.
+    val mustChangePassword: Boolean = false,
+)
+
+/** The person changing their own password. Both are checked here again; the caller (iam-auth-svc) has already verified the current one. */
+data class ChangePasswordRequest(
+    @field:NotBlank
+    val currentPassword: String,
+
+    @field:NotBlank
+    @field:Size(min = 8)
+    val newPassword: String,
 )
 
 data class VerifyPasswordRequest(
@@ -63,7 +95,7 @@ data class VerifyPasswordRequest(
 )
 
 /** Just enough to evaluate a person's sign-in policy before they have typed a password: who they are and which OU they are in. */
-data class UserLookupResponse(val id: UUID, val groupId: UUID?)
+data class UserLookupResponse(val id: UUID, val groupId: UUID?, val ipGroupIds: List<UUID> = emptyList())
 
 /** In the body, not the address: an email in a query string gets percent-encoded twice by the calling client and then never matches. */
 data class UserLookupRequest(@field:NotNull val tenantId: UUID?, @field:NotBlank val email: String)
@@ -83,6 +115,15 @@ data class VerifyPasswordResponse(
     val locked: Boolean = false,
     val lockedUntil: Instant? = null,
     val permanentlyLocked: Boolean = false,
+
+    // The user's IP-only groups (multi-group IP). iam-auth-svc forwards them to the policy engine next to groupId.
+    val ipGroupIds: List<UUID> = emptyList(),
+
+    // The correct password was given but it is a temporary one: the user's mark is set AND the tenant's switch is on.
+    val mustChangePassword: Boolean = false,
+
+    // The correct password was given but it is older than the tenant's expiry setting (FR-3.3): it must be replaced before signing in.
+    val passwordExpired: Boolean = false,
 )
 
 data class UserResponse(
@@ -97,6 +138,9 @@ data class UserResponse(
     val locked: Boolean = false,
     val lockedUntil: Instant? = null,
     val permanentlyLocked: Boolean = false,
+    val ipGroupIds: List<UUID> = emptyList(),
+    val firstName: String? = null,
+    val lastName: String? = null,
 )
 
 fun UserEntity.toResponse(): UserResponse =
@@ -112,6 +156,8 @@ fun UserEntity.toResponse(): UserResponse =
         locked = isLockedAt(Instant.now()),
         lockedUntil = lockedUntil?.takeIf { it.isAfter(Instant.now()) },
         permanentlyLocked = permanentlyLocked,
+        firstName = firstName,
+        lastName = lastName,
     )
 
 data class CreateGroupRequest(
@@ -128,6 +174,25 @@ data class GroupResponse(
     val tenantId: UUID,
     val name: String,
     val createdAt: Instant,
+    val kind: GroupKind = GroupKind.STANDARD,
 )
 
-fun GroupEntity.toResponse(): GroupResponse = GroupResponse(id, tenantId, name, createdAt)
+fun GroupEntity.toResponse(): GroupResponse = GroupResponse(id, tenantId, name, createdAt, kind)
+
+data class SetIpGroupsRequest(@field:NotNull @field:Size(max = 50) val groupIds: List<UUID>?)
+
+data class IpGroupsResponse(val groupIds: List<UUID>)
+
+data class SetGroupKindRequest(@field:NotNull val kind: GroupKind?)
+
+data class BulkMembersRequest(@field:NotNull @field:Size(max = 500) val emails: List<String>?)
+
+data class RejectedMember(val email: String, val why: String)
+
+/** Every address lands in exactly one list; one bad line never fails the whole call. */
+data class BulkMembersResult(
+    val added: List<String>,
+    val alreadyMember: List<String>,
+    val notFound: List<String>,
+    val rejected: List<RejectedMember>,
+)

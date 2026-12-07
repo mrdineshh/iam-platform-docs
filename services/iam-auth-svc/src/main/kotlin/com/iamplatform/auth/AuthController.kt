@@ -30,6 +30,14 @@ class AuthController(
         return ResponseEntity.ok(authService.precheck(request.copy(sourceIp = ip, userAgent = userAgent)))
     }
 
+    // The person replaces the temporary password an administrator set. See AuthService.changePassword. Issues no session.
+    @PostMapping("/login/change-password")
+    fun changePassword(@Valid @RequestBody request: ChangePasswordRequest, servletRequest: HttpServletRequest): ResponseEntity<Void> {
+        val (ip, userAgent) = ClientContext.resolve(servletRequest, request.sourceIp, request.userAgent)
+        authService.changePassword(request.copy(sourceIp = ip, userAgent = userAgent))
+        return ResponseEntity.noContent().build()
+    }
+
     @PostMapping("/logout")
     fun logout(@RequestHeader("X-Session-Token") token: String): ResponseEntity<Void> {
         try {

@@ -17,6 +17,7 @@ import io.github.resilience4j.circuitbreaker.CallNotPermittedException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -46,6 +47,36 @@ class EnforcementServiceTest {
 
     private fun stubActiveUser() {
         whenever(identityClient.findUser(userId)).thenReturn(RemoteUser(userId, tenantId, RemoteUserStatus.ACTIVE))
+    }
+
+    @Test
+    fun `a continuous check sends the user's main group and IP-only groups to the policy engine`() {
+        val main = UUID.randomUUID(); val chennai = UUID.randomUUID(); val bangalore = UUID.randomUUID()
+        whenever(sessionClient.validate("tok")).thenReturn(session)
+        whenever(identityClient.findUser(userId)).thenReturn(RemoteUser(userId, tenantId, RemoteUserStatus.ACTIVE, main, listOf(chennai, bangalore)))
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyCache.get(tenantId, userId, "US")).thenReturn(null)
+        whenever(policyClient.evaluate(tenantId, userId, "US", "8.8.8.8", main, listOf(chennai, bangalore)))
+            .thenReturn(EvaluateResponse(allowed = true))
+
+        assertTrue(service.enforce("tok", EnforceRequest("8.8.8.8")).allowed)
+
+        verify(policyClient).evaluate(tenantId, userId, "US", "8.8.8.8", main, listOf(chennai, bangalore))
+    }
+
+    @Test
+    fun `the gateway check sends the user's groups too`() {
+        val main = UUID.randomUUID(); val chennai = UUID.randomUUID()
+        whenever(identityClient.findUser(userId)).thenReturn(RemoteUser(userId, tenantId, RemoteUserStatus.ACTIVE, main, listOf(chennai)))
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyCache.get(tenantId, userId, "US")).thenReturn(null)
+        whenever(policyClient.evaluate(tenantId, userId, "US", "8.8.8.8", main, listOf(chennai)))
+            .thenReturn(EvaluateResponse(allowed = false, reason = "source IP is not in allowedCidrs", policyScopeApplied = "OU"))
+
+        val result = service.checkLocationAndPolicy(tenantId, userId, "8.8.8.8")
+
+        assertEquals(false, result.allowed)
+        verify(policyClient).evaluate(tenantId, userId, "US", "8.8.8.8", main, listOf(chennai))
     }
 
     @Test
@@ -144,7 +175,7 @@ class EnforcementServiceTest {
 
         service.enforce("tok", EnforceRequest("8.8.8.8"))
 
-        verify(policyClient, never()).evaluate(any(), any(), any(), any())
+        verify(policyClient, never()).evaluate(any(), any(), any(), any(), anyOrNull(), any())
     }
 
     @Test

@@ -6,7 +6,11 @@ export interface Group {
   tenantId: string;
   name: string;
   createdAt: string;
+  /** IP_ONLY groups decide sign-in networks only and give no app access. Absent on older servers = STANDARD. */
+  kind?: "STANDARD" | "IP_ONLY";
 }
+
+export const isIpOnly = (g: Group): boolean => g.kind === "IP_ONLY";
 
 export async function listGroups(tenantId: string, sessionToken: string): Promise<Group[]> {
   return http.get<Group[]>(`${config.tenantSvcUrl}/api/v1/admin/groups?tenantId=${encodeURIComponent(tenantId)}`, {
@@ -48,4 +52,45 @@ export async function deleteGroupOrgUnit(tenantId: string, groupId: string, sess
     `${config.tenantSvcUrl}/api/v1/admin/groups/${groupId}/org-unit?tenantId=${encodeURIComponent(tenantId)}`,
     { sessionToken },
   );
+}
+
+/** Spec 13.2: every one of these admin actions carries a reason, kept in the audit log. */
+export async function setGroupKind(
+  tenantId: string, groupId: string, kind: "STANDARD" | "IP_ONLY", reason: string, sessionToken: string,
+): Promise<Group> {
+  return http.patch<Group>(
+    `${config.tenantSvcUrl}/api/v1/admin/groups/${groupId}/kind?tenantId=${encodeURIComponent(tenantId)}`,
+    { kind, reason },
+    { sessionToken },
+  );
+}
+
+export interface BulkMembersResult {
+  added: string[];
+  alreadyMember: string[];
+  notFound: string[];
+  rejected: { email: string; why: string }[];
+}
+
+/** Adds many people (by email) to an IP-only group. Every address lands in exactly one list of the answer. */
+export async function bulkAddGroupMembers(
+  tenantId: string, groupId: string, emails: string[], reason: string, sessionToken: string,
+): Promise<BulkMembersResult> {
+  return http.post<BulkMembersResult>(
+    `${config.tenantSvcUrl}/api/v1/admin/groups/${groupId}/members/bulk?tenantId=${encodeURIComponent(tenantId)}`,
+    { emails, reason },
+    { sessionToken, timeoutMs: 60_000 },
+  );
+}
+
+/** Replaces the set of IP-only groups a user belongs to. */
+export async function setUserIpGroups(
+  tenantId: string, userId: string, groupIds: string[], reason: string, sessionToken: string,
+): Promise<string[]> {
+  const r = await http.put<{ groupIds: string[] }>(
+    `${config.tenantSvcUrl}/api/v1/admin/users/${userId}/ip-groups?tenantId=${encodeURIComponent(tenantId)}`,
+    { groupIds, reason },
+    { sessionToken },
+  );
+  return r.groupIds;
 }

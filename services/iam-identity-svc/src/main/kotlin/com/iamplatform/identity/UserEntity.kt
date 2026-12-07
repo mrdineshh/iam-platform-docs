@@ -11,6 +11,9 @@ import java.util.UUID
 
 enum class UserStatus { ACTIVE, SUSPENDED }
 
+/** STANDARD groups give app access; IP_ONLY groups decide sign-in networks only (docs/specs/multi-group-ip-SPEC.md). */
+enum class GroupKind { STANDARD, IP_ONLY }
+
 // Added for Service 14 (iam-admin-console) -- see docs/DECISIONS.md.
 // BUILD_PLAN.md's "two fixed roles" deviation (D3), actually implemented
 // for the first time here.
@@ -31,6 +34,13 @@ class UserEntity(
 
     @Column(name = "display_name", nullable = false)
     var displayName: String,
+
+    // Editable on the profile page; displayName is always "firstName lastName" once either is set through it.
+    @Column(name = "first_name")
+    var firstName: String? = null,
+
+    @Column(name = "last_name")
+    var lastName: String? = null,
 
     @Column(name = "password_hash")
     var passwordHash: String? = null,
@@ -60,6 +70,14 @@ class UserEntity(
     @Column(name = "permanently_locked", nullable = false)
     var permanentlyLocked: Boolean = false,
 
+    // An administrator set this password, so the person must choose their own at first sign-in. Enforced only while the tenant's switch is on.
+    @Column(name = "must_change_password", nullable = false)
+    var mustChangePassword: Boolean = false,
+
+    // When the password was last set or changed (FR-3.3). Null = not recorded yet; the first correct sign-in after expiry is switched on records it.
+    @Column(name = "password_changed_at")
+    var passwordChangedAt: Instant? = null,
+
     @Column(name = "created_at", nullable = false)
     var createdAt: Instant = Instant.now(),
 ) {
@@ -81,4 +99,8 @@ class GroupEntity(
 
     @Column(name = "created_at", nullable = false)
     var createdAt: Instant = Instant.now(),
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "kind", nullable = false, length = 16)
+    var kind: GroupKind = GroupKind.STANDARD,
 )

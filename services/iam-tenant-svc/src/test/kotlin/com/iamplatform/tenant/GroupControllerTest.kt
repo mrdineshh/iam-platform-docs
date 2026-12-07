@@ -2,6 +2,7 @@ package com.iamplatform.tenant
 
 import jakarta.servlet.http.HttpServletRequest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -17,11 +18,17 @@ class GroupControllerTest {
     private val oidcClientGroupRepository = mock<OidcClientGroupRepository>()
     private val samlSpGroupRepository = mock<SamlSpGroupRepository>()
     private val groupPushService = mock<GoogleWorkspaceGroupPushService>()
-    private val controller = GroupController(groupClient, adminAccessGuard, oidcClientGroupRepository, samlSpGroupRepository, groupPushService)
+    private val identityClient = mock<IdentityClient>()
+    private val controller = GroupController(groupClient, adminAccessGuard, oidcClientGroupRepository, samlSpGroupRepository, groupPushService, identityClient)
 
     private val tenantId = UUID.randomUUID()
     private val userId = UUID.randomUUID()
     private val groupId = UUID.randomUUID()
+
+    init {
+        whenever(identityClient.findUser(userId)).thenReturn(RemoteUser(userId, tenantId, RemoteUserRole.USER, email = "ada@demo.econz.net"))
+        whenever(groupClient.listGroups(tenantId)).thenReturn(listOf(RemoteGroup(groupId, tenantId, "Head office", Instant.now())))
+    }
 
     @Test
     fun `assigning a user to a group also fires the best-effort Google push hook`() {
@@ -33,12 +40,30 @@ class GroupControllerTest {
     }
 
     @Test
-    fun `removing a user from a group (null groupId) does NOT fire the push hook`() {
-        whenever(groupClient.assignGroup(userId, null)).thenReturn(RemoteUser(userId, tenantId, RemoteUserRole.USER, groupId = null, email = "ada@demo.econz.net"))
+    fun `a user can no longer be left without an OU (one OU per user)`() {
+        assertThrows<InvalidUserRequestException> { controller.assignGroup(userId, tenantId, AssignGroupAdminRequest(null), "tok") }
 
-        controller.assignGroup(userId, tenantId, AssignGroupAdminRequest(null), "tok")
-
+        verify(groupClient, never()).assignGroup(any(), any())
         verify(groupPushService, never()).onMemberAssigned(any(), any(), any())
+    }
+
+    @Test
+    fun `a user of another organization cannot be moved`() {
+        val stranger = UUID.randomUUID()
+        whenever(identityClient.findUser(stranger)).thenReturn(RemoteUser(stranger, UUID.randomUUID(), RemoteUserRole.USER))
+
+        assertThrows<AdminAccessDeniedException> { controller.assignGroup(stranger, tenantId, AssignGroupAdminRequest(groupId), "tok") }
+
+        verify(groupClient, never()).assignGroup(any(), any())
+    }
+
+    @Test
+    fun `a user cannot be put into another organization's OU`() {
+        val foreignOu = UUID.randomUUID()
+
+        assertThrows<InvalidUserRequestException> { controller.assignGroup(userId, tenantId, AssignGroupAdminRequest(foreignOu), "tok") }
+
+        verify(groupClient, never()).assignGroup(any(), any())
     }
 
     @Test

@@ -14,7 +14,7 @@ class AdminAccessGuard(
     private val sessionClient: SessionClient,
     private val identityClient: IdentityClient,
 ) {
-    fun requireTenantAdmin(sessionToken: String, tenantId: UUID) {
+    fun requireTenantAdmin(sessionToken: String, tenantId: UUID): UUID {
         val session = sessionClient.find(sessionToken) ?: throw AdminSessionInvalidException()
         if (session.tenantId != tenantId) {
             throw AdminAccessDeniedException("session does not belong to this tenant")
@@ -24,5 +24,6 @@ class AdminAccessGuard(
         if (user.role != RemoteUserRole.ADMIN) {
             throw AdminAccessDeniedException("admin role required")
         }
+        return session.userId
     }
 }

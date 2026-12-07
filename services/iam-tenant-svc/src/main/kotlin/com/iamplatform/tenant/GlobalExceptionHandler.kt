@@ -41,13 +41,13 @@ class GlobalExceptionHandler {
             ErrorResponse.of(HttpStatus.CONFLICT.value(), "Conflict", ex.message ?: "", request.requestURI),
         )
 
-    @ExceptionHandler(SubdomainAlreadyExistsException::class, SamlSpEntityIdAlreadyExistsException::class, CannotSuspendSelfException::class, DeviceStateConflictException::class)
+    @ExceptionHandler(SubdomainAlreadyExistsException::class, SamlSpEntityIdAlreadyExistsException::class, CannotSuspendSelfException::class, DeviceStateConflictException::class, IpGroupConflictException::class)
     fun handleConflict(ex: RuntimeException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.CONFLICT).body(
             ErrorResponse.of(HttpStatus.CONFLICT.value(), "Conflict", ex.message ?: "", request.requestURI),
         )
 
-    @ExceptionHandler(InvalidServiceAccountJsonException::class, InvalidBrandingException::class, InvalidProvisioningTargetException::class)
+    @ExceptionHandler(InvalidServiceAccountJsonException::class, InvalidBrandingException::class, InvalidProvisioningTargetException::class, InvalidDomainException::class, InvalidLaunchUrlException::class, InvalidUserRequestException::class)
     fun handleInvalidServiceAccountJson(ex: RuntimeException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
             ErrorResponse.of(HttpStatus.BAD_REQUEST.value(), "Bad Request", ex.message ?: "", request.requestURI),

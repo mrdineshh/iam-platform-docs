@@ -44,6 +44,7 @@ pub struct Agent {
     hardware_keys: Option<Arc<dyn HardwareKeyStore>>,
     update_installer: Option<Arc<dyn crate::update::UpdateInstaller>>,
     browser_block: Option<Arc<dyn crate::browser_block::BrowserBlockController>>,
+    allowed_domains: Option<crate::allowed_domains::AllowedDomainsManager>,
 }
 
 impl Agent {
@@ -60,12 +61,19 @@ impl Agent {
             hardware_keys: None,
             update_installer: None,
             browser_block: None,
+            allowed_domains: None,
         }
     }
 
     /// Offers the platform's way of blocking personal Microsoft sign-in in the browsers. Without one the setting is ignored.
     pub fn with_browser_block(mut self, controller: Arc<dyn crate::browser_block::BrowserBlockController>) -> Self {
         self.browser_block = Some(controller);
+        self
+    }
+
+    /// Offers the console-managed allowed email domains for browser sign-in. Without one the signed list is ignored.
+    pub fn with_allowed_domains(mut self, manager: crate::allowed_domains::AllowedDomainsManager) -> Self {
+        self.allowed_domains = Some(manager);
         self
     }
 
@@ -193,6 +201,10 @@ impl Agent {
         .with_integrity(crate::integrity::IntegrityMonitor::baseline(self.watched_files()));
         let engine = match &self.local_log {
             Some(sink) => engine.with_local_log(sink.clone()),
+            None => engine,
+        };
+        let engine = match &self.allowed_domains {
+            Some(manager) => engine.with_allowed_domains(manager.clone()),
             None => engine,
         };
         let engine = match &self.browser_block {

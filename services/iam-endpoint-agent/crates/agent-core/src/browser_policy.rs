@@ -52,6 +52,10 @@ pub trait BrowserPolicyApplier {
     /// Takes `list.urls` off the browser's URL block list again, keeping everything else (see [`remove_from_block_list`]).
     /// A browser that has no such list is already fine: that is success, not an error.
     fn remove_url_blocklist(&self, list: &UrlBlockList) -> Result<(), BrowserPolicyError>;
+
+    /// Deletes each of these values, but ONLY while it still holds exactly the value given: something that was changed since this
+    /// agent wrote it (a company's own group policy, say) is not ours to remove. A value that is already gone is success.
+    fn remove_if_unchanged(&self, entries: &[PolicyEntry]) -> Result<(), BrowserPolicyError>;
 }
 
 /// Lower-cases and validates a domain. Deliberately strict: the value ends up inside a regular expression

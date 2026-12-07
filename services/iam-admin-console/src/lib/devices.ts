@@ -149,6 +149,40 @@ export async function setBrowserControls(tenantId: string, blockPersonalMicrosof
   );
 }
 
+/** The browser controls with the console-managed allowed email domains (null = not managed: each laptop keeps its installer list). */
+export interface BrowserControlsFull {
+  blockPersonalMicrosoft: boolean;
+  allowedIdentityDomains: string[] | null;
+}
+
+export function getBrowserControlsFull(tenantId: string, sessionToken: string): Promise<BrowserControlsFull> {
+  return http.get<BrowserControlsFull>(
+    `${config.tenantSvcUrl}/api/v1/endpoint/browser-controls?tenantId=${encodeURIComponent(tenantId)}`,
+    { sessionToken },
+  );
+}
+
+/** Sets the list of email domains enrolled laptops allow for Chrome and Edge sign-in. An empty list switches the restriction off. */
+export function setAllowedDomains(tenantId: string, domains: string[], reason: string, sessionToken: string): Promise<BrowserControlsFull> {
+  return http.put<BrowserControlsFull>(
+    `${config.tenantSvcUrl}/api/v1/endpoint/allowed-domains?tenantId=${encodeURIComponent(tenantId)}`,
+    { domains, reason },
+    { sessionToken },
+  );
+}
+
+/** Stops managing the list from the console: laptops go back to the list in their installer. */
+export function resetAllowedDomains(tenantId: string, reason: string, sessionToken: string): Promise<BrowserControlsFull> {
+  return http.post<BrowserControlsFull>(
+    `${config.tenantSvcUrl}/api/v1/endpoint/allowed-domains/reset?tenantId=${encodeURIComponent(tenantId)}`,
+    { reason },
+    { sessionToken },
+  );
+}
+
+/** The first agent that reads the console-managed allowed domains. */
+export const ALLOWED_DOMAINS_MIN_AGENT = "0.3.6";
+
 /** The first agent that understands the browser switch. */
 export const BROWSER_CONTROLS_MIN_AGENT = "0.3.5";
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import QRCode from "qrcode";
-import { login, precheck } from "@/lib/auth";
+import { changePassword, login, precheck } from "@/lib/auth";
 import { findTenantBySubdomain, rememberTenantSubdomain, resolveTenantSubdomain } from "@/lib/tenant";
 import { UpstreamError } from "@/lib/http";
 import { saveSession } from "@/lib/session";
@@ -11,7 +11,7 @@ import { IntegrationGrid } from "@/components/IntegrationGrid";
 import { detectRealIp } from "@/lib/clientIp";
 import { applyBranding, type Branding } from "@/lib/branding";
 
-type Step = "credentials" | "enroll" | "code";
+type Step = "credentials" | "change-password" | "enroll" | "code";
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -22,6 +22,12 @@ export function LoginPage() {
   const [step, setStep] = useState<Step>("credentials");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  // The "choose a new password" step (shown when an administrator set the password).
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  // Why the new password is being asked for: an administrator-set temporary password, or one past the organization's expiry.
+  const [changeReason, setChangeReason] = useState<"temporary" | "expired">("temporary");
   const [totpCode, setTotpCode] = useState("");
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +72,7 @@ export function LoginPage() {
         setStep("credentials");
         return;
       }
-      saveSession({ token: result.token, role: result.role ?? "USER", tenantId, tenantName });
+      saveSession({ token: result.token, role: result.role ?? "USER", tenantId, tenantName, email });
       navigate("/");
     } catch (err) {
       if (err instanceof UpstreamError) {
@@ -86,9 +92,11 @@ export function LoginPage() {
     }
   }
 
-  async function handleCredentialsNext() {
+  // `typed` is the new password right after a change (state has not caught up yet); otherwise the one in the box.
+  async function handleCredentialsNext(typed?: string) {
     setError(null);
-    if (!email || !password) {
+    const current = typed ?? password;
+    if (!email || !current) {
       setError("Enter your email and password.");
       return;
     }
@@ -99,7 +107,7 @@ export function LoginPage() {
     try {
       const ip = await detectRealIp();
       setSourceIp(ip);
-      const result = await precheck({ tenantId: tenant.id, email, password, sourceIp: ip });
+      const result = await precheck({ tenantId: tenant.id, email, password: current, sourceIp: ip });
       if (!result.mfaRequired) {
         await completeLogin(tenant.id, tenant.name, "none", ip);
         return;
@@ -114,6 +122,12 @@ export function LoginPage() {
       if (err instanceof UpstreamError) {
         if (err.status === 401) {
           setError("Incorrect email or password.");
+        } else if (err.status === 403 && (err.errorCode === "PASSWORD_CHANGE_REQUIRED" || err.errorCode === "PASSWORD_EXPIRED")) {
+          // The password was right but it must be replaced (an administrator set it, or it has expired) before anything else.
+          setChangeReason(err.errorCode === "PASSWORD_EXPIRED" ? "expired" : "temporary");
+          setNewPassword("");
+          setConfirmPassword("");
+          setStep("change-password");
         } else if (err.status === 403) {
           setError(denialMessage(err.errorCode, err.message));
         } else {
@@ -125,6 +139,47 @@ export function LoginPage() {
     } finally {
       setPending(null);
     }
+  }
+
+  /** Replaces the temporary password, then carries on exactly as if the person had just typed the new one. */
+  async function handleChangePassword() {
+    setError(null);
+    if (!newPassword) {
+      setError("Enter a new password.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("The two passwords do not match.");
+      return;
+    }
+    const tenant = await resolveTenantOrFail();
+    if (!tenant) return;
+
+    setPending("check");
+    try {
+      const ip = sourceIp ?? (await detectRealIp());
+      setSourceIp(ip);
+      await changePassword({ tenantId: tenant.id, email, password, newPassword, sourceIp: ip });
+    } catch (err) {
+      if (err instanceof UpstreamError && err.status === 401) {
+        setError("Incorrect email or password.");
+      } else if (err instanceof UpstreamError && err.status === 403) {
+        setError(denialMessage(err.errorCode, err.message));
+      } else if (err instanceof UpstreamError && err.status === 400) {
+        // A refusal about the new password itself: the backend's wording names the exact rule it breaks.
+        setError(err.message);
+      } else {
+        setError("Changing the password is temporarily unavailable. Please try again.");
+      }
+      setPending(null);
+      return;
+    }
+    const next = newPassword;
+    setPassword(next);
+    setNewPassword("");
+    setConfirmPassword("");
+    setPending(null);
+    await handleCredentialsNext(next);
   }
 
   async function submitCode(intent: "totp" | "push") {
@@ -164,6 +219,7 @@ export function LoginPage() {
         onSubmit={(e) => {
           e.preventDefault();
           if (step === "credentials") void handleCredentialsNext();
+          else if (step === "change-password") void handleChangePassword();
           else void submitCode("totp");
         }}
       >
@@ -201,12 +257,16 @@ export function LoginPage() {
             <label className="login-form__field">
               Password
               <input
-                type="password"
+                type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 autoComplete="current-password"
               />
+            </label>
+            <label className="checkbox-field">
+              <input type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} />
+              Show password
             </label>
 
             {pending === "check" ? (
@@ -216,6 +276,51 @@ export function LoginPage() {
             ) : (
               <div className="login-form__buttons">
                 <button type="submit">Next</button>
+              </div>
+            )}
+          </>
+        )}
+
+        {step === "change-password" && (
+          <>
+            <p className="hint">{email}</p>
+            <p>{changeReason === "expired" ? "Your password has expired. Choose a new password to continue." : "Your administrator set a temporary password. Choose a new password to continue."}</p>
+            <label className="login-form__field">
+              New password
+              <input
+                type={showPassword ? "text" : "password"}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+                autoComplete="new-password"
+                autoFocus
+              />
+            </label>
+            <label className="login-form__field">
+              Confirm new password
+              <input
+                type={showPassword ? "text" : "password"}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+                autoComplete="new-password"
+              />
+            </label>
+            <label className="checkbox-field">
+              <input type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} />
+              Show password
+            </label>
+
+            {pending === "check" ? (
+              <p className="login-form__pending" aria-live="polite">
+                Saving…
+              </p>
+            ) : (
+              <div className="login-form__buttons">
+                <button type="submit">Change password and continue</button>
+                <button type="button" className="login-form__button--secondary login-form__button--back" onClick={() => setStep("credentials")}>
+                  Back
+                </button>
               </div>
             )}
           </>

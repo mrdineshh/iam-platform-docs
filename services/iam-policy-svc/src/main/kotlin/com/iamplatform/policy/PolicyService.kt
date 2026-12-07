@@ -14,7 +14,7 @@ class PolicyService(
     private val auditPublisher: AuditPublisher,
 ) {
 
-    fun putPolicy(request: PutPolicyRequest): PolicyEntity {
+    fun putPolicy(request: PutPolicyRequest, actorId: String? = null): PolicyEntity {
         val effectiveScopeId = when (request.scope) {
             PolicyScope.TENANT -> request.tenantId
             PolicyScope.OU, PolicyScope.USER ->
@@ -30,6 +30,28 @@ class PolicyService(
         }
 
         validateSecuritySettings(request)
+        if (request.multiGroupIpEnabled != null && request.scope != PolicyScope.TENANT) {
+            throw InvalidPolicyRequestException("multiGroupIpEnabled may only be set on scope=TENANT")
+        }
+        if (request.forcePasswordChangeEnabled != null && request.scope != PolicyScope.TENANT) {
+            throw InvalidPolicyRequestException("forcePasswordChangeEnabled may only be set on scope=TENANT")
+        }
+        request.extraAllowedCidrs?.let { extras ->
+            if (request.scope != PolicyScope.USER) {
+                throw InvalidPolicyRequestException("extraAllowedCidrs may only be set on scope=USER")
+            }
+            extras.firstOrNull { !CidrMatcher.isValid(it) }?.let {
+                throw InvalidPolicyRequestException("'${it.take(60)}' is not a valid IPv4 address or range (for example 182.72.215.2 or 110.235.228.0/24)")
+            }
+        }
+        if (request.passwordExpiryDays != null) {
+            if (request.scope != PolicyScope.TENANT) {
+                throw InvalidPolicyRequestException("passwordExpiryDays may only be set on scope=TENANT")
+            }
+            if (request.passwordExpiryDays !in 0..3650) {
+                throw InvalidPolicyRequestException("passwordExpiryDays must be between 0 (off) and 3650")
+            }
+        }
 
         val existing = repository.findByTenantIdAndScopeAndScopeId(request.tenantId, request.scope, effectiveScopeId)
         val policy = existing ?: PolicyEntity(
@@ -39,6 +61,28 @@ class PolicyService(
             scopeId = effectiveScopeId,
         )
 
+        // Unchanged unless the request says otherwise: a client that does not know about the switch must never turn it off.
+        // Checked before anything is modified, so a refused request leaves the stored policy untouched.
+        val switchBefore = policy.multiGroupIpEnabled
+        val switchAfter = request.multiGroupIpEnabled ?: switchBefore
+        val switchReason = request.multiGroupIpReason?.trim().orEmpty()
+        if (switchAfter != switchBefore && switchReason.isEmpty()) {
+            throw InvalidPolicyRequestException("a reason is required to change multiGroupIpEnabled")
+        }
+        val forceBefore = policy.forcePasswordChangeEnabled
+        val forceAfter = request.forcePasswordChangeEnabled ?: forceBefore
+        val forceReason = request.forcePasswordChangeReason?.trim().orEmpty()
+        if (forceAfter != forceBefore && forceReason.isEmpty()) {
+            throw InvalidPolicyRequestException("a reason is required to change forcePasswordChangeEnabled")
+        }
+        // 0 and "not set" are the same thing (off), so only a real change needs a reason.
+        val expiryBefore = policy.passwordExpiryDays ?: 0
+        val expiryAfter = request.passwordExpiryDays ?: expiryBefore
+        val expiryReason = request.passwordExpiryReason?.trim().orEmpty()
+        if (expiryAfter != expiryBefore && expiryReason.isEmpty()) {
+            throw InvalidPolicyRequestException("a reason is required to change passwordExpiryDays")
+        }
+
         policy.allowedCountries = request.allowedCountries.toCsv()
         policy.allowedCountriesHardCap = request.allowedCountriesHardCap
         policy.blockedCountries = request.blockedCountries.toCsv()
@@ -47,6 +91,8 @@ class PolicyService(
         policy.allowedCidrsHardCap = request.allowedCidrsHardCap
         policy.blockedCidrs = request.blockedCidrs.toCsv()
         policy.blockedCidrsHardCap = request.blockedCidrsHardCap
+        // Unchanged unless the request says otherwise, so the existing per-user switches (2FA, "allow any IP") never wipe a person's extra IPs.
+        request.extraAllowedCidrs?.let { extras -> policy.extraAllowedCidrs = extras.map { it.trim() }.distinct().toCsv() }
         policy.mfaRequired = request.mfaRequired
         policy.mfaRequiredHardCap = request.mfaRequiredHardCap
         policy.totpReenrollEveryLogin = request.totpReenrollEveryLogin
@@ -59,9 +105,57 @@ class PolicyService(
         policy.lockoutThreshold = request.lockoutThreshold
         policy.lockoutDurationMinutes = request.lockoutDurationMinutes
         policy.lockoutPermanent = request.lockoutPermanent
+        policy.multiGroupIpEnabled = switchAfter
+        policy.forcePasswordChangeEnabled = forceAfter
+        policy.passwordExpiryDays = expiryAfter.takeIf { it > 0 }
         policy.updatedAt = java.time.Instant.now()
 
         val saved = repository.save(policy)
+
+        if (switchAfter != switchBefore) {
+            auditPublisher.publish(
+                AuditEvent(
+                    correlationId = CorrelationId.get(),
+                    tenantId = saved.tenantId,
+                    actorType = if (actorId != null) ActorType.ADMIN else ActorType.SYSTEM,
+                    actorId = actorId ?: "iam-policy-svc",
+                    action = if (switchAfter) "policy.multi_group_ip.enabled" else "policy.multi_group_ip.disabled",
+                    result = AuditResult.SUCCESS,
+                    reason = switchReason,
+                    policyScopeApplied = saved.scope.name,
+                ),
+            )
+        }
+
+        if (forceAfter != forceBefore) {
+            auditPublisher.publish(
+                AuditEvent(
+                    correlationId = CorrelationId.get(),
+                    tenantId = saved.tenantId,
+                    actorType = if (actorId != null) ActorType.ADMIN else ActorType.SYSTEM,
+                    actorId = actorId ?: "iam-policy-svc",
+                    action = if (forceAfter) "policy.force_password_change.enabled" else "policy.force_password_change.disabled",
+                    result = AuditResult.SUCCESS,
+                    reason = forceReason,
+                    policyScopeApplied = saved.scope.name,
+                ),
+            )
+        }
+
+        if (expiryAfter != expiryBefore) {
+            auditPublisher.publish(
+                AuditEvent(
+                    correlationId = CorrelationId.get(),
+                    tenantId = saved.tenantId,
+                    actorType = if (actorId != null) ActorType.ADMIN else ActorType.SYSTEM,
+                    actorId = actorId ?: "iam-policy-svc",
+                    action = "policy.password_expiry.changed",
+                    result = AuditResult.SUCCESS,
+                    reason = "from $expiryBefore to $expiryAfter days: $expiryReason",
+                    policyScopeApplied = saved.scope.name,
+                ),
+            )
+        }
 
         auditPublisher.publish(
             AuditEvent(
@@ -115,6 +209,9 @@ class PolicyService(
             lockoutThreshold = tenant?.lockoutThreshold ?: 0,
             lockoutDurationMinutes = tenant?.lockoutDurationMinutes ?: SecuritySettingsResponse.DEFAULT_LOCKOUT_MINUTES,
             lockoutPermanent = tenant?.lockoutPermanent ?: false,
+            multiGroupIpEnabled = tenant?.multiGroupIpEnabled ?: false,
+            forcePasswordChangeEnabled = tenant?.forcePasswordChangeEnabled ?: false,
+            passwordExpiryDays = tenant?.passwordExpiryDays ?: 0,
         )
     }
 
@@ -133,13 +230,25 @@ class PolicyService(
 
     fun evaluate(request: EvaluateRequest): PolicyEvaluationResult {
         val tenantPolicy = repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.TENANT, request.tenantId)
-        val ouPolicy = request.ouId?.let {
-            repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.OU, it)
+        val multiGroupIp = tenantPolicy?.multiGroupIpEnabled == true
+        // OU rules apply at sign-in AND during the session (AP-2, FR-4.4), for every tenant (docs/specs/user-profile-and-access-SPEC.md). This used to
+        // depend on the multi-group switch, which both live tenants had already turned on, so for them nothing changes.
+        val applyGroups = true
+        val ouPolicy = if (applyGroups) {
+            request.ouId?.let { repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.OU, it) }
+        } else {
+            null
+        }
+        val extraOus = if (multiGroupIp && applyGroups) {
+            request.extraOuIds.distinct().filter { it != request.ouId }
+                .mapNotNull { repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.OU, it) }
+        } else {
+            emptyList()
         }
         val userPolicy = request.userId?.let {
             repository.findByTenantIdAndScopeAndScopeId(request.tenantId, PolicyScope.USER, it)
         }
 
-        return PolicyEvaluator.evaluate(tenantPolicy, ouPolicy, userPolicy, request.country, request.sourceIp)
+        return PolicyEvaluator.evaluate(tenantPolicy, ouPolicy, userPolicy, request.country, request.sourceIp, extraOus)
     }
 }

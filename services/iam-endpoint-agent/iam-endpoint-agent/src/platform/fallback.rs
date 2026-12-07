@@ -87,6 +87,13 @@ impl agent_core::browser_policy::BrowserPolicyApplier for LoggingBrowserPolicy {
         tracing::info!(browser = list.browser, urls = ?list.urls, "would remove from the browser URL block list (not Windows)");
         Ok(())
     }
+
+    fn remove_if_unchanged(&self, entries: &[agent_core::browser_policy::PolicyEntry]) -> Result<(), agent_core::browser_policy::BrowserPolicyError> {
+        for e in entries {
+            tracing::info!(browser = e.browser, key = e.key_path, name = e.name, "would remove browser policy value if unchanged (not Windows)");
+        }
+        Ok(())
+    }
 }
 
 impl LoggingBrowserPolicy {

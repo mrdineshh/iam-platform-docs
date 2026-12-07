@@ -24,7 +24,10 @@ export type AuthErrorCode =
   | "DEVICE_REQUIRED"
   | "DEVICE_NOT_APPROVED"
   | "DEVICE_NON_COMPLIANT"
-  | "DEVICE_CHECK_UNAVAILABLE";
+  | "DEVICE_CHECK_UNAVAILABLE"
+  | "PASSWORD_CHANGE_REQUIRED"
+  | "PASSWORD_CHANGE_NOT_REQUIRED"
+  | "PASSWORD_EXPIRED";
 
 /** User-facing copy per denial cause -- never the raw backend `message`. */
 export function denialMessage(errorCode: string | undefined, fallback: string): string {
@@ -34,7 +37,7 @@ export function denialMessage(errorCode: string | undefined, fallback: string): 
     case "APP_ACCESS_DENIED":
       return "You don't have access to this app. Ask your administrator to add you to a group that includes it.";
     case "ACCOUNT_LOCKED":
-      return "This account is locked after too many failed sign-in attempts. Try again later, or ask your administrator to unlock it.";
+      return "Your account is locked because of too many failed sign-in attempts. Ask your administrator to unlock it.";
     case "LOCATION_UNVERIFIED":
       return "We couldn't verify your location. Please try again.";
     case "POLICY_UNAVAILABLE":
@@ -64,6 +67,13 @@ export function denialMessage(errorCode: string | undefined, fallback: string): 
       return "You are not authorised to sign in from this device: it does not meet the security requirements (for example disk encryption or the firewall is off). Ask your administrator.";
     case "DEVICE_CHECK_UNAVAILABLE":
       return "We couldn't check this device right now. Please try again shortly.";
+    // A temporary password an administrator set: the sign-in screen moves to "Choose a new password" on this code (loginSteps.ts).
+    case "PASSWORD_CHANGE_REQUIRED":
+      return "You must choose a new password before signing in.";
+    case "PASSWORD_CHANGE_NOT_REQUIRED":
+      return "This password does not need to be changed here. Sign in normally.";
+    case "PASSWORD_EXPIRED":
+      return "Your password has expired. Choose a new password to continue.";
     default:
       return fallback;
   }

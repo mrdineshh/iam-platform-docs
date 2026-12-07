@@ -102,3 +102,14 @@ export async function precheckForEnrollment(request: PrecheckRequest, correlatio
     timeoutMs: config.defaultTimeoutMs,
   });
 }
+
+/**
+ * The person replaces the temporary password an administrator set (iam-auth-svc /api/v1/login/change-password). Issues no session: the
+ * wizard goes back to the password step with the new password and the sign-in carries on from there, second factor included.
+ */
+export async function changePassword(
+  request: { tenantId: string; email: string; password: string; newPassword: string; sourceIp: string; userAgent?: string },
+  correlationId: string,
+): Promise<void> {
+  await postJson<void>(`${config.authSvcUrl}/api/v1/login/change-password`, request, { correlationId, timeoutMs: config.defaultTimeoutMs });
+}

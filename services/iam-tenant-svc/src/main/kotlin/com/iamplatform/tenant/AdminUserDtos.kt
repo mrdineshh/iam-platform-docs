@@ -32,6 +32,11 @@ data class CreateUserRequest(
     // Starter -- null (or an unrecognized skuId) falls back to GoogleWorkspaceLicensePlan.DEFAULT,
     // so existing callers keep getting today's behavior unchanged.
     val googleWorkspaceLicenseSkuId: String? = null,
+
+    // Every user is in exactly one OU (docs/specs/user-profile-and-access-SPEC.md). Required; refused when missing or not this organization's.
+    val groupId: UUID? = null,
+    @field:Size(max = 127) val firstName: String? = null,
+    @field:Size(max = 127) val lastName: String? = null,
 )
 
 data class CreatedUserResponse(

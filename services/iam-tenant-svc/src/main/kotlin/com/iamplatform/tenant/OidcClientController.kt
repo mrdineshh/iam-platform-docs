@@ -69,6 +69,19 @@ class OidcClientController(
     // like every other app-management endpoint -- deciding who can launch
     // an app is a management action, not something any logged-in user
     // should be able to change about themselves.
+    // Changes where this app's launchpad tile goes (docs/specs/launch-url-SPEC.md). Own organization's apps only; the reason is audited.
+    @PutMapping("/{id}/launch-url")
+    fun setLaunchUrl(
+        @PathVariable id: UUID,
+        @RequestParam tenantId: UUID,
+        @Valid @RequestBody request: SetLaunchUrlRequest,
+        @RequestHeader("X-Session-Token") sessionToken: String,
+    ): ResponseEntity<OidcClientResponse> {
+        adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        val actor = adminAccessGuard.requireValidSession(sessionToken).userId.toString()
+        return ResponseEntity.ok(service.setLaunchUrl(id, tenantId, request.launchUrl, actor, request.reason).toResponse())
+    }
+
     @PutMapping("/{id}/pending-device")
     fun setPendingDevice(
         @PathVariable id: UUID,
@@ -77,6 +90,7 @@ class OidcClientController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<SetPendingDeviceRequest> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        service.requireOwnedBy(id, tenantId)
         service.setAllowPendingDevice(id, request.allowed)
         return ResponseEntity.ok(request)
     }
@@ -89,6 +103,7 @@ class OidcClientController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<SetTrustedDeviceRequest> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        service.requireOwnedBy(id, tenantId)
         service.setRequireTrustedDevice(id, request.required)
         return ResponseEntity.ok(request)
     }
@@ -101,6 +116,7 @@ class OidcClientController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<AppGroupsResponse> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        service.requireOwnedBy(id, tenantId)
         service.setGroups(id, request.groupIds)
         return ResponseEntity.ok(AppGroupsResponse(request.groupIds))
     }
@@ -112,6 +128,7 @@ class OidcClientController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<AppGroupsResponse> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        service.requireOwnedBy(id, tenantId)
         return ResponseEntity.ok(AppGroupsResponse(service.getGroupIds(id)))
     }
 }

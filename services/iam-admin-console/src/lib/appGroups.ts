@@ -51,3 +51,22 @@ export async function setAllowPendingDevice(kind: AppKind, appId: string, tenant
     { sessionToken },
   );
 }
+
+/**
+ * Changes where an app's launchpad tile goes (iam-tenant-svc, `PUT /{id}/launch-url`). Null removes it. `{email}` is allowed and replaced with the
+ * signed-in person's email when the tile is opened. The reason is kept in the audit log.
+ */
+export async function setAppLaunchUrl(
+  kind: AppKind,
+  tenantId: string,
+  appId: string,
+  launchUrl: string | null,
+  reason: string,
+  sessionToken: string,
+): Promise<{ launchUrl: string | null }> {
+  return http.put<{ launchUrl: string | null }>(
+    `${config.tenantSvcUrl}/api/v1/${kind}/${appId}/launch-url?tenantId=${encodeURIComponent(tenantId)}`,
+    { launchUrl, reason },
+    { sessionToken },
+  );
+}

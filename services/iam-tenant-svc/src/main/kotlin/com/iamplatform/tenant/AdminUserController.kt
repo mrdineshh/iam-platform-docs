@@ -46,6 +46,9 @@ class AdminUserController(
     private val googleWorkspaceDirectoryClient: GoogleWorkspaceDirectoryClient,
     private val provisioningService: ProvisioningService,
     private val auditPublisher: AuditPublisher,
+    private val groupClient: GroupClient,
+    private val groupPushService: GoogleWorkspaceGroupPushService,
+    private val userAppGrants: UserAppGrantRepository,
 ) {
     @PostMapping
     fun createUser(
@@ -53,6 +56,11 @@ class AdminUserController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<CreatedUserResponse> {
         adminAccessGuard.requireTenantAdmin(sessionToken, request.tenantId)
+        // Every user is in exactly one OU, checked BEFORE anything is created.
+        val groupId = request.groupId ?: throw InvalidUserRequestException("Choose an OU for this user.")
+        if (groupClient.listGroups(request.tenantId).none { it.id == groupId }) {
+            throw InvalidUserRequestException("That OU does not belong to this organization.")
+        }
         val created = identityClient.createUser(
             CreateRemoteUserRequest(
                 tenantId = request.tenantId,
@@ -60,8 +68,11 @@ class AdminUserController(
                 displayName = request.displayName,
                 password = request.password,
                 role = request.role,
+                firstName = request.firstName?.trim()?.takeIf { it.isNotEmpty() },
+                lastName = request.lastName?.trim(),
             ),
         )
+        groupClient.assignGroup(created.id, groupId)
         val device = deviceClient.enroll(created.tenantId, created.id)
 
         // Best-effort, never blocking: this platform's own account is the
@@ -178,6 +189,7 @@ class AdminUserController(
         }
 
         identityClient.deleteUser(id)
+        userAppGrants.deleteByUserId(id)
 
         // Delete the accounts we created in SCIM-connected apps (only those; see ProvisioningService).
         val appProvisioning = provisioningService.deprovision(tenantId, id, user.email)

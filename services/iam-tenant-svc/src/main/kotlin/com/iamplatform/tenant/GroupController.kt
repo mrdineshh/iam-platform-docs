@@ -47,6 +47,7 @@ class GroupController(
     private val oidcClientGroupRepository: OidcClientGroupRepository,
     private val samlSpGroupRepository: SamlSpGroupRepository,
     private val groupPushService: GoogleWorkspaceGroupPushService,
+    private val identityClient: IdentityClient,
 ) {
     @PostMapping
     fun createGroup(
@@ -74,7 +75,13 @@ class GroupController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<RemoteUser> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
-        val result = groupClient.assignGroup(userId, request.groupId)
+        // Every user is in exactly one OU: moving to another OU is allowed, leaving all OUs is not (docs/specs/user-profile-and-access-SPEC.md).
+        val groupId = request.groupId ?: throw InvalidUserRequestException("Every user must be in an OU. Choose another OU instead of removing this one.")
+        // Only this organization's users, into this organization's OUs.
+        val user = identityClient.findUser(userId)
+        if (user == null || user.tenantId != tenantId) throw AdminAccessDeniedException("user not found in this organization")
+        if (groupClient.listGroups(tenantId).none { it.id == groupId }) throw InvalidUserRequestException("That OU does not belong to this organization.")
+        val result = groupClient.assignGroup(userId, groupId)
         // Best-effort, never fails this request -- see onMemberAssigned's own doc comment. Only fires
         // when actually JOINING a group (a non-null groupId), not when leaving one.
         if (request.groupId != null) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { launchHref } from "@/lib/launchUrl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { accountInitial, filterApps, knownLogo, tileColor, type LaunchApp } from "@/lib/launchpad";
 import { signOutAction } from "./actions";
@@ -139,7 +140,7 @@ export function Launchpad({
             {visible.map((app) => {
               const logo = knownLogo(app.name);
               return (
-                <a key={app.id} href={app.launchUrl} target="_blank" rel="noopener noreferrer" className="lp__tile">
+                <a key={app.id} href={launchHref(app.launchUrl, user?.email)} target="_blank" rel="noopener noreferrer" className="lp__tile">
                   {logo ? (
                     <span className="lp__icon lp__icon--logo" aria-hidden="true">
                       {/* eslint-disable-next-line @next/next/no-img-element */}

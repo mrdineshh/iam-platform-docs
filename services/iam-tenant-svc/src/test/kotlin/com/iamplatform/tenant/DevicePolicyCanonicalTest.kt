@@ -5,6 +5,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 /**
  * The Rust agent pins the byte-for-byte identical GOLDEN string in
@@ -55,6 +56,32 @@ class DevicePolicyCanonicalTest {
                 "33333333-3333-3333-3333-333333333333|7|1800000000|1800000900|true",
             controls(),
         )
+    }
+
+    @Test
+    fun `allowed domains golden vector, sorted and comma-joined`() {
+        assertEquals(
+            "iam-allowed-domains-v1|11111111-1111-1111-1111-111111111111|22222222-2222-2222-2222-222222222222|" +
+                "33333333-3333-3333-3333-333333333333|7|1800000000|1800000900|true|demo.econz.net,econz.net",
+            DevicePolicyCanonical.encodeAllowedDomains(
+                tenant, device, policy, 7, Instant.ofEpochSecond(1_800_000_000), Instant.ofEpochSecond(1_800_000_900), true,
+                listOf("econz.net", "demo.econz.net"),
+            ),
+        )
+    }
+
+    @Test
+    fun `the allowed domains string changes with the list, the device and the expiry, and is never a controls or policy string`() {
+        fun enc(domains: List<String>, d: UUID = device, expires: Long = 1_800_000_900) = DevicePolicyCanonical.encodeAllowedDomains(
+            tenant, d, policy, 7, Instant.ofEpochSecond(1_800_000_000), Instant.ofEpochSecond(expires), true, domains,
+        )
+        val base = enc(listOf("a.com"))
+        assertNotEquals(base, enc(listOf("a.com", "b.com")))
+        assertNotEquals(base, enc(listOf("a.com"), d = UUID.randomUUID()))
+        assertNotEquals(base, enc(listOf("a.com"), expires = 1_800_000_901))
+        assertEquals(enc(listOf("b.com", "a.com")), enc(listOf("a.com", "b.com")))
+        assertTrue(base.startsWith("iam-allowed-domains-v1|"))
+        assertNotEquals(controls().substringBefore("|"), base.substringBefore("|"))
     }
 
     private fun controls(block: Boolean = true, deviceId: UUID = device, version: Int = 7, expires: Long = 1_800_000_900) =

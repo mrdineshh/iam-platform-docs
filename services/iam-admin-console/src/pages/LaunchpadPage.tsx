@@ -1,3 +1,4 @@
+import { launchHref } from "@/lib/launchUrl";
 import { useEffect, useState } from "react";
 import { listMyApps, type MyAppTile } from "@/lib/myApps";
 import { loadSession } from "@/lib/session";
@@ -66,7 +67,7 @@ export function LaunchpadPage() {
               className="app-tile-form"
             >
               <input type="hidden" name="token" value={session.token} />
-              <input type="hidden" name="next" value={app.launchUrl} />
+              <input type="hidden" name="next" value={launchHref(app.launchUrl, session.email)} />
               <button type="submit" className="app-tile">
                 <AppIcon name={app.name} size={52} />
                 <span className="app-tile__name">{app.name}</span>

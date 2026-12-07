@@ -29,14 +29,20 @@ class UserService(
         }
         request.password?.let { enforcePasswordRules(request.tenantId, it) }
 
+        val first = request.firstName?.trim()?.takeIf { it.isNotEmpty() }
+        val last = request.lastName?.trim().orEmpty()
         val user = repository.save(
             UserEntity(
                 id = UUID.randomUUID(),
                 tenantId = request.tenantId,
                 email = request.email,
-                displayName = request.displayName,
+                displayName = if (first != null) fullName(first, last) else request.displayName,
+                firstName = first ?: request.displayName.trim().substringBeforeLast(' ', request.displayName.trim()),
+                lastName = if (first != null) last else request.displayName.trim().let { if (it.contains(' ')) it.substringAfterLast(' ') else "" },
                 passwordHash = request.password?.let { passwordService.hash(it) },
                 role = request.role ?: UserRole.USER,
+                mustChangePassword = request.password != null && request.mustChangePassword,
+                passwordChangedAt = if (request.password != null) clock.instant() else null,
             ),
         )
 
@@ -62,6 +68,31 @@ class UserService(
     // impersonation (iam-tenant-svc's /api/v1/admin/impersonate) is what
     // gets audited.
     fun listUsers(tenantId: UUID): List<UserEntity> = repository.findByTenantId(tenantId)
+
+    /** The person's first and last name, from their profile page. displayName follows ("First Last"). Email is never changed here. */
+    fun updateName(id: UUID, request: UpdateNameRequest): UserEntity {
+        val user = getUser(id)
+        val before = user.displayName
+        user.firstName = request.firstName.trim()
+        user.lastName = request.lastName.trim()
+        user.displayName = fullName(user.firstName!!, user.lastName!!)
+        repository.save(user)
+
+        auditPublisher.publish(
+            AuditEvent(
+                correlationId = CorrelationId.get(),
+                tenantId = user.tenantId,
+                actorType = ActorType.SYSTEM,
+                actorId = "iam-identity-svc",
+                action = "identity.name_changed",
+                result = AuditResult.SUCCESS,
+                reason = "user=${user.id}; '$before' -> '${user.displayName}'".take(480),
+            ),
+        )
+        return user
+    }
+
+    private fun fullName(first: String, last: String): String = listOf(first.trim(), last.trim()).filter { it.isNotEmpty() }.joinToString(" ")
 
     fun updateStatus(id: UUID, request: UpdateStatusRequest): UserEntity {
         val user = getUser(id)
@@ -158,6 +189,8 @@ class UserService(
         val user = getUser(id)
         enforcePasswordRules(user.tenantId, request.password)
         user.passwordHash = passwordService.hash(request.password)
+        user.mustChangePassword = request.mustChangePassword
+        user.passwordChangedAt = clock.instant()
         repository.save(user)
 
         auditPublisher.publish(
@@ -168,6 +201,39 @@ class UserService(
                 actorId = "iam-identity-svc",
                 action = "identity.password_set",
                 result = AuditResult.SUCCESS,
+            ),
+        )
+    }
+
+    /**
+     * The person changes their own (temporary) password. The caller, iam-auth-svc, has already verified the current one through the normal
+     * sign-in check, which counts wrong guesses towards the lockout; it is checked here again so this endpoint is safe on its own. Refused
+     * when the new password breaks the tenant's rules (WeakPasswordException) or is the same as the current one. Clears the "must change" mark.
+     */
+    fun changePassword(id: UUID, request: ChangePasswordRequest) {
+        val user = getUser(id)
+        val hash = user.passwordHash
+        if (hash == null || !passwordService.matches(request.currentPassword, hash)) {
+            throw PasswordChangeRefusedException("The current password is not correct.", "CURRENT_PASSWORD_INCORRECT")
+        }
+        if (request.newPassword == request.currentPassword) {
+            throw PasswordChangeRefusedException("Choose a password that is different from your current one.", "SAME_PASSWORD")
+        }
+        enforcePasswordRules(user.tenantId, request.newPassword)
+        user.passwordHash = passwordService.hash(request.newPassword)
+        user.mustChangePassword = false
+        user.passwordChangedAt = clock.instant()
+        repository.save(user)
+
+        auditPublisher.publish(
+            AuditEvent(
+                correlationId = CorrelationId.get(),
+                tenantId = user.tenantId,
+                actorType = ActorType.USER,
+                actorId = user.id.toString(),
+                action = "identity.password_changed",
+                result = AuditResult.SUCCESS,
+                reason = "user replaced their password (temporary or expired)",
             ),
         )
     }
@@ -188,7 +254,9 @@ class UserService(
             ?: return VerifyPasswordResponse(valid = false)
         val hash = user.passwordHash ?: return VerifyPasswordResponse(valid = false)
         val now = clock.instant()
-        val lockedNow = user.isLockedAt(now)
+        // Administrators are never locked out by failed attempts (owner's decision 2026-11-30): a locked admin could leave an
+        // organization with nobody able to unlock anyone. A lock recorded on an admin before this rule is ignored too.
+        val lockedNow = user.role != UserRole.ADMIN && user.isLockedAt(now)
 
         if (!passwordService.matches(request.password, hash)) {
             // Deliberately the same shape as "user not found" above -- never
@@ -197,26 +265,57 @@ class UserService(
             // way to a wrong guess: lock state is revealed only to someone who
             // already knows the password (below). Guesses against a locked
             // account are not counted, so a lock can't be extended by an attacker.
-            if (!lockedNow) recordFailedAttempt(user, now)
+            // Owner's decision 2026-12-01: a locked account is reported as locked even to a wrong password, so the person is told
+            // to ask an administrator instead of seeing "incorrect password" forever. Trade-off accepted: someone guessing emails
+            // can tell that a locked one exists. The attempt that causes the lock is reported as locked too.
+            if (lockedNow) return lockedResponse(user, now)
+            val lockedNowByThis = recordFailedAttempt(user, now)
+            if (lockedNowByThis != null) return lockedResponse(lockedNowByThis, now)
             return VerifyPasswordResponse(valid = false)
         }
 
-        if (lockedNow) {
-            return VerifyPasswordResponse(
-                valid = false,
-                locked = true,
-                lockedUntil = user.lockedUntil?.takeIf { it.isAfter(now) },
-                permanentlyLocked = user.permanentlyLocked,
-            )
-        }
+        if (lockedNow) return lockedResponse(user, now)
 
-        // A correct password clears the counter and any lock that has expired.
-        if (user.failedLoginAttempts != 0 || user.lockedUntil != null) {
+        // An expired temporary lock is a fresh start. Otherwise a correct password alone does NOT clear the count: a wrong
+        // second-factor code also counts as a failed sign-in (recordFailedSignIn), so someone who knows the password cannot keep
+        // guessing codes. The count is cleared when the whole sign-in succeeds (recordSignInSucceeded) or an admin unlocks.
+        if (user.lockedUntil != null) {
             user.failedLoginAttempts = 0
             user.lockedUntil = null
             repository.save(user)
         }
-        return VerifyPasswordResponse(valid = true, userId = user.id, status = user.status, role = user.role, groupId = user.groupId)
+        val (mustChange, expired) = passwordChangeNeeded(user, now)
+        return VerifyPasswordResponse(
+            valid = true, userId = user.id, status = user.status, role = user.role, groupId = user.groupId,
+            mustChangePassword = mustChange, passwordExpired = expired,
+        )
+    }
+
+    /**
+     * After a correct password: must it be replaced before signing in? Returns (temporary password, expired password), at most one of them.
+     *
+     * A temporary password (an administrator set it) counts only while the tenant's switch is on, and FAILS CLOSED: if the settings cannot be read
+     * a marked user is asked to change rather than let through on an unknown setting. Expiry (FR-3.3) is off unless the tenant set N days, and FAILS
+     * OPEN: an unreadable setting never locks everyone out (a policy outage already stops the sign-in at the location step). A user with no recorded
+     * password date gets it recorded now, so their N days start at their first correct sign-in after expiry was switched on.
+     */
+    private fun passwordChangeNeeded(user: UserEntity, now: java.time.Instant): Pair<Boolean, Boolean> {
+        val settings = try {
+            policyClient.securitySettings(user.tenantId)
+        } catch (ex: Exception) {
+            null
+        }
+        if (user.mustChangePassword && (settings?.forcePasswordChangeEnabled ?: true)) return true to false
+
+        val days = settings?.passwordExpiryDays ?: 0
+        if (days <= 0) return false to false
+        val changedAt = user.passwordChangedAt
+        if (changedAt == null) {
+            user.passwordChangedAt = now
+            repository.save(user)
+            return false to false
+        }
+        return false to changedAt.plus(Duration.ofDays(days.toLong())).isBefore(now)
     }
 
     // FR-3.5. The counter is incremented atomically in the database; the lock
@@ -224,17 +323,26 @@ class UserService(
     // reached the failure is still counted and the lock simply engages on the
     // next failed attempt once settings are readable: an outage must neither
     // lock everyone out nor lose the count.
-    private fun recordFailedAttempt(user: UserEntity, now: java.time.Instant) {
+    private fun lockedResponse(user: UserEntity, now: java.time.Instant) = VerifyPasswordResponse(
+        valid = false,
+        locked = true,
+        lockedUntil = user.lockedUntil?.takeIf { it.isAfter(now) },
+        permanentlyLocked = user.permanentlyLocked,
+    )
+
+    /** Counts one failure. Returns the user when THIS failure locked the account, otherwise null. */
+    private fun recordFailedAttempt(user: UserEntity, now: java.time.Instant): UserEntity? {
+        if (user.role == UserRole.ADMIN) return null // administrators are never locked out (see verifyPassword)
         repository.incrementFailedAttempts(user.id)
         val settings = try {
             policyClient.securitySettings(user.tenantId)
         } catch (ex: Exception) {
-            return
+            return null
         }
-        if (settings.lockoutThreshold <= 0) return
+        if (settings.lockoutThreshold <= 0) return null
 
-        val fresh = repository.findById(user.id).orElse(null) ?: return
-        if (fresh.isLockedAt(now) || fresh.failedLoginAttempts < settings.lockoutThreshold) return
+        val fresh = repository.findById(user.id).orElse(null) ?: return null
+        if (fresh.isLockedAt(now) || fresh.failedLoginAttempts < settings.lockoutThreshold) return null
 
         val permanent = settings.lockoutPermanent
         fresh.failedLoginAttempts = 0
@@ -258,6 +366,28 @@ class UserService(
                     "; user=${fresh.id}",
             ),
         )
+        return fresh
+    }
+
+    /**
+     * A sign-in that got past the password failed at the second factor (a wrong code). Counted exactly like a wrong password, so
+     * the tenant's lockout (for example 3 attempts, until an admin unlocks) covers both. Not counted while already locked.
+     */
+    fun recordFailedSignIn(id: UUID): UserEntity {
+        val user = getUser(id)
+        val now = clock.instant()
+        if (!user.isLockedAt(now)) recordFailedAttempt(user, now)
+        return getUser(id)
+    }
+
+    /** The whole sign-in succeeded (password and second factor): earlier failures no longer count. */
+    fun recordSignInSucceeded(id: UUID): UserEntity {
+        val user = getUser(id)
+        if (user.failedLoginAttempts != 0) {
+            user.failedLoginAttempts = 0
+            repository.save(user)
+        }
+        return user
     }
 
     /** Clears the lock and the failed-attempt counter. The admin who asked is audited by iam-tenant-svc. */

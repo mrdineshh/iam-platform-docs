@@ -80,7 +80,7 @@ class AuthService(
             throw LoginDeniedException("account suspended", AuthErrorCode.ACCOUNT_SUSPENDED)
         }
 
-        val (country, decision, geo) = resolvePolicy(request.tenantId, userId, verified.groupId, request.sourceIp)
+        val (country, decision, geo) = resolvePolicy(request.tenantId, userId, verified.groupId, request.sourceIp, verified.ipGroupIds)
         if (!decision.allowed) {
             audit(
                 request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
@@ -93,6 +93,7 @@ class AuthService(
             }
             throw LoginDeniedException(decision.reason ?: "denied by policy", errorCode)
         }
+        requirePasswordChange(request.tenantId, userId, verified.mustChangePassword, verified.passwordExpired, request.sourceIp, country, decision.scope)
 
         // Second factor (Service 9, AP-1: a step of this same orchestrated
         // login, not a separate MFA endpoint). Whether it's required at all
@@ -131,6 +132,17 @@ class AuthService(
 
             val mfaDenial = verifySecondFactor(request, userId)
             if (mfaDenial != null) {
+                // A wrong code counts towards the account lockout, exactly like a wrong password (FR-3.5). Best effort: a failure to
+                // record it never changes the answer, which is already a refusal.
+                val lockedByThis = mfaDenial.second == AuthErrorCode.TOTP_INVALID &&
+                    runCatching { identityClient.recordSignInFailed(userId).locked }.getOrDefault(false)
+                if (lockedByThis) {
+                    audit(
+                        request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
+                        "invalid second factor code; account locked", request.sourceIp, geo = country, policyScopeApplied = decision.scope,
+                    )
+                    throw LoginDeniedException("account locked", AuthErrorCode.ACCOUNT_LOCKED)
+                }
                 audit(
                     request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
                     mfaDenial.first, request.sourceIp, geo = country, policyScopeApplied = decision.scope,
@@ -161,6 +173,8 @@ class AuthService(
         val place = listOfNotNull(geo?.city, geo?.region, country).joinToString(", ")
         val where = listOf(place, request.userAgent?.take(120).orEmpty()).filter { it.isNotBlank() }.joinToString(" | ").ifBlank { null }
         audit(request.tenantId, userId.toString(), "auth.login_success", AuditResult.SUCCESS, where, request.sourceIp, geo = country)
+        // The whole sign-in succeeded, so earlier failed attempts no longer count. Best effort: never blocks a sign-in.
+        runCatching { identityClient.recordSignInSucceeded(userId) }
 
         return LoginResponse(session.token, session.sessionId, session.expiresAt, role = role.name)
     }
@@ -216,7 +230,7 @@ class AuthService(
             throw LoginDeniedException("account suspended", AuthErrorCode.ACCOUNT_SUSPENDED)
         }
 
-        val (country, decision, _) = resolvePolicy(request.tenantId, userId, verified.groupId, request.sourceIp)
+        val (country, decision, _) = resolvePolicy(request.tenantId, userId, verified.groupId, request.sourceIp, verified.ipGroupIds)
         if (!decision.allowed) {
             audit(
                 request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
@@ -229,6 +243,7 @@ class AuthService(
             }
             throw LoginDeniedException(decision.reason ?: "denied by policy", errorCode)
         }
+        requirePasswordChange(request.tenantId, userId, verified.mustChangePassword, verified.passwordExpired, request.sourceIp, country, decision.scope)
 
         // The platform "authorised laptop to sign in" rule, asked here as well so the person hears "you are not authorised
         // to sign in from this device" right after the password -- BEFORE a code is requested or a push is sent to their
@@ -263,6 +278,70 @@ class AuthService(
     }
 
     /**
+     * A temporary password (set by an administrator) must be replaced before the person signs in. Called from login() and precheck() right after
+     * the location decision, so it applies to every client and no session can be issued around it (AP-1, AP-3). Only ever throws when the tenant's
+     * switch is on and the user is marked: [mustChange] already combines both (iam-identity-svc).
+     */
+    private fun requirePasswordChange(
+        tenantId: UUID, userId: UUID, mustChange: Boolean, expired: Boolean, sourceIp: String, country: String?, scope: String?,
+    ) {
+        if (mustChange) {
+            audit(tenantId, userId.toString(), "auth.password_change_required", AuditResult.DENIED, "temporary password must be changed", sourceIp, geo = country, policyScopeApplied = scope)
+            throw LoginDeniedException("You must choose a new password before signing in.", AuthErrorCode.PASSWORD_CHANGE_REQUIRED)
+        }
+        if (expired) {
+            audit(tenantId, userId.toString(), "auth.password_change_required", AuditResult.DENIED, "password expired", sourceIp, geo = country, policyScopeApplied = scope)
+            throw LoginDeniedException("Your password has expired. Choose a new password before signing in.", AuthErrorCode.PASSWORD_EXPIRED)
+        }
+    }
+
+    /**
+     * The person replaces the temporary password. Same checks as a sign-in up to the location decision (so a wrong temporary password counts toward
+     * the lockout and a refused location cannot be used to try passwords), then the identity service sets the new one. No session, no second factor
+     * here: the person signs in afterwards and passes everything a sign-in asks for.
+     */
+    fun changePassword(request: ChangePasswordRequest) {
+        val verified = identityClient.verifyPassword(request.tenantId, request.email, request.password)
+        if (verified.locked) {
+            audit(request.tenantId, request.email, "auth.login_denied", AuditResult.DENIED, "account locked", request.sourceIp)
+            throw LoginDeniedException("account locked", AuthErrorCode.ACCOUNT_LOCKED)
+        }
+        if (!verified.valid) {
+            audit(request.tenantId, request.email, "auth.login_failure", AuditResult.FAILURE, "invalid credentials", request.sourceIp)
+            throw InvalidCredentialsException()
+        }
+        val userId = verified.userId!!
+        if (verified.status != RemoteUserStatus.ACTIVE) {
+            audit(request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED, "account suspended", request.sourceIp)
+            throw LoginDeniedException("account suspended", AuthErrorCode.ACCOUNT_SUSPENDED)
+        }
+        val (country, decision, _) = resolvePolicy(request.tenantId, userId, verified.groupId, request.sourceIp, verified.ipGroupIds)
+        if (!decision.allowed) {
+            audit(
+                request.tenantId, userId.toString(), "auth.login_denied", AuditResult.DENIED,
+                decision.reason, request.sourceIp, geo = country, policyScopeApplied = decision.scope,
+            )
+            val errorCode = when (decision.reason) {
+                "location could not be verified" -> AuthErrorCode.LOCATION_UNVERIFIED
+                "policy could not be evaluated" -> AuthErrorCode.POLICY_UNAVAILABLE
+                else -> AuthErrorCode.POLICY_DENIED
+            }
+            throw LoginDeniedException(decision.reason ?: "denied by policy", errorCode)
+        }
+        // Only for someone whose password really is a temporary one or has expired: this is not a general change-password endpoint.
+        if (!verified.mustChangePassword && !verified.passwordExpired) {
+            throw LoginDeniedException("This password does not need to be changed here.", AuthErrorCode.PASSWORD_CHANGE_NOT_REQUIRED)
+        }
+        try {
+            identityClient.changePassword(userId, request.password, request.newPassword)
+        } catch (ex: PasswordChangeRefusedException) {
+            audit(request.tenantId, userId.toString(), "auth.password_change_refused", AuditResult.FAILURE, ex.code, request.sourceIp, geo = country, policyScopeApplied = decision.scope)
+            throw ex
+        }
+        audit(request.tenantId, userId.toString(), "auth.password_changed", AuditResult.SUCCESS, null, request.sourceIp, geo = country, policyScopeApplied = decision.scope)
+    }
+
+    /**
      * Early answer for the email step: would the location and network rules (country and IP lists) let this person in from this
      * address? Uses the same merged policy as the real sign-in (`resolvePolicy`), for the OU of the user with this email, or the
      * tenant-wide policy when there is no such user or the lookup fails.
@@ -280,7 +359,7 @@ class AuthService(
         } catch (ex: Exception) {
             null
         }
-        val (country, decision, _) = resolvePolicy(request.tenantId, user?.id, user?.groupId, request.sourceIp)
+        val (country, decision, _) = resolvePolicy(request.tenantId, user?.id, user?.groupId, request.sourceIp, user?.ipGroupIds.orEmpty())
         // One line per early check so an administrator can see which address the platform actually saw and what it decided. No email, no token.
         ipPreviewLog.info(
             "ip-preview tenant={} ip={} country={} userKnown={} allowed={} scope={} reason={}",
@@ -300,7 +379,9 @@ class AuthService(
     }
 
     /** Shared by login() and precheck() -- resolves geo + merged policy, including mfaRequired. */
-    private fun resolvePolicy(tenantId: UUID, userId: UUID?, groupId: UUID?, sourceIp: String): Triple<String?, PolicyDecision, GeoResolution?> {
+    private fun resolvePolicy(
+        tenantId: UUID, userId: UUID?, groupId: UUID?, sourceIp: String, ipGroupIds: List<UUID> = emptyList(),
+    ): Triple<String?, PolicyDecision, GeoResolution?> {
         // Section 4.6: iam-geo-svc unreachable -> unresolved/high-risk, never
         // an automatic pass. Caught here, not left to propagate, so an
         // infra blip on the geo lookup degrades to a denial, not a 503.
@@ -310,7 +391,7 @@ class AuthService(
         val decision = if (country == null) {
             PolicyDecision(allowed = false, reason = "location could not be verified", scope = null)
         } else {
-            val evaluation = orNull { policyClient.evaluate(tenantId, userId, groupId, country, sourceIp) }
+            val evaluation = orNull { policyClient.evaluate(tenantId, userId, groupId, country, sourceIp, ipGroupIds) }
             if (evaluation == null) {
                 PolicyDecision(allowed = false, reason = "policy could not be evaluated", scope = null)
             } else {

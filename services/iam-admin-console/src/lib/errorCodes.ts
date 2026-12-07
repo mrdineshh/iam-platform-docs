@@ -6,7 +6,7 @@ export function denialMessage(errorCode: string | undefined, fallback: string): 
     case "ACCOUNT_SUSPENDED":
       return "This account has been suspended. Contact your administrator.";
     case "ACCOUNT_LOCKED":
-      return "This account is locked after too many failed sign-in attempts. Try again later, or ask your administrator to unlock it.";
+      return "Your account is locked because of too many failed sign-in attempts. Ask your administrator to unlock it.";
     case "LOCATION_UNVERIFIED":
       return "We couldn't verify your location. Please try again.";
     case "POLICY_UNAVAILABLE":
@@ -27,6 +27,12 @@ export function denialMessage(errorCode: string | undefined, fallback: string): 
       return "The sign-in request was denied on your device.";
     case "PUSH_TIMEOUT":
       return "No response was received on your device in time.";
+    case "PASSWORD_CHANGE_REQUIRED":
+      return "You must choose a new password before signing in.";
+    case "PASSWORD_CHANGE_NOT_REQUIRED":
+      return "This password does not need to be changed here. Sign in normally.";
+    case "PASSWORD_EXPIRED":
+      return "Your password has expired. Choose a new password to continue.";
     default:
       return fallback;
   }

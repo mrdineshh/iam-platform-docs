@@ -13,6 +13,7 @@ import com.iamplatform.auth.client.PolicyClient
 import com.iamplatform.auth.client.PushSendResult
 import com.iamplatform.auth.client.RemoteDeviceStatus
 import com.iamplatform.auth.client.RemotePushResult
+import com.iamplatform.auth.client.RemoteLockState
 import com.iamplatform.auth.client.RemoteUserLookup
 import com.iamplatform.auth.client.RemoteUserRole
 import com.iamplatform.auth.client.RemoteUserStatus
@@ -58,6 +59,21 @@ class AuthServiceTest {
     private val tenantId = UUID.randomUUID()
     private val userId = UUID.randomUUID()
     private val request = LoginRequest(tenantId, "alice@acme.com", "correct-password", "8.8.8.8")
+
+    @Test
+    fun `a successful sign-in clears the failed-attempt count, and a failure to do so never blocks it`() {
+        whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
+            .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE))
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyClient.evaluate(tenantId, userId, null, "US", "8.8.8.8")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(deviceClient.sendPush(tenantId, userId)).thenReturn(PushSendResult(UUID.randomUUID(), RemotePushResult.APPROVED))
+        whenever(sessionClient.issue(eq(tenantId), eq(userId), eq("8.8.8.8"), any(), any()))
+            .thenReturn(IssuedSession("tok-1", UUID.randomUUID(), Instant.now()))
+        whenever(identityClient.recordSignInSucceeded(userId)).thenThrow(IllegalStateException("identity down"))
+
+        assertEquals("tok-1", service.login(request).token)
+        verify(identityClient).recordSignInSucceeded(userId)
+    }
 
     @Test
     fun `successful login (push approved) issues a session and publishes auth-login_success`() {
@@ -109,7 +125,7 @@ class AuthServiceTest {
         verify(auditPublisher).publish(captor.capture())
         assertEquals(AuditResult.DENIED, captor.firstValue.result)
         verify(geoClient, never()).resolve(any())
-        verify(policyClient, never()).evaluate(any(), any(), anyOrNull(), any(), anyOrNull())
+        verify(policyClient, never()).evaluate(any(), any(), anyOrNull(), any(), anyOrNull(), any())
     }
 
     @Test
@@ -120,7 +136,7 @@ class AuthServiceTest {
 
         val ex = assertThrows<LoginDeniedException> { service.login(request) }
         assertEquals("location could not be verified", ex.message)
-        verify(policyClient, never()).evaluate(any(), any(), anyOrNull(), any(), anyOrNull())
+        verify(policyClient, never()).evaluate(any(), any(), anyOrNull(), any(), anyOrNull(), any())
         verify(sessionClient, never()).issue(any(), any(), any(), any(), any())
     }
 
@@ -218,6 +234,53 @@ class AuthServiceTest {
         val result = service.login(request)
 
         assertEquals("ADMIN", result.role)
+    }
+
+    @Test
+    fun `a wrong TOTP code is counted towards the account lockout`() {
+        val totpRequest = LoginRequest(tenantId, "alice@acme.com", "correct-password", "8.8.8.8", totpCode = "000000")
+        whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
+            .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE))
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyClient.evaluate(tenantId, userId, null, "US", "8.8.8.8")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(deviceClient.verifyTotp(tenantId, userId, "000000"))
+            .thenReturn(TotpVerifyResult(valid = false, status = RemoteDeviceStatus.PENDING))
+
+        assertThrows<LoginDeniedException> { service.login(totpRequest) }
+
+        verify(identityClient).recordSignInFailed(userId)
+        verify(identityClient, never()).recordSignInSucceeded(any())
+    }
+
+    @Test
+    fun `the wrong code that locks the account answers ACCOUNT_LOCKED`() {
+        val totpRequest = LoginRequest(tenantId, "alice@acme.com", "correct-password", "8.8.8.8", totpCode = "000000")
+        whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
+            .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE))
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyClient.evaluate(tenantId, userId, null, "US", "8.8.8.8")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(deviceClient.verifyTotp(tenantId, userId, "000000"))
+            .thenReturn(TotpVerifyResult(valid = false, status = RemoteDeviceStatus.PENDING))
+        whenever(identityClient.recordSignInFailed(userId)).thenReturn(RemoteLockState(locked = true, permanentlyLocked = true))
+
+        val ex = assertThrows<LoginDeniedException> { service.login(totpRequest) }
+
+        assertEquals(AuthErrorCode.ACCOUNT_LOCKED, ex.errorCode)
+    }
+
+    @Test
+    fun `a failure to record the wrong code does not change the refusal`() {
+        val totpRequest = LoginRequest(tenantId, "alice@acme.com", "correct-password", "8.8.8.8", totpCode = "000000")
+        whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
+            .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE))
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyClient.evaluate(tenantId, userId, null, "US", "8.8.8.8")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(deviceClient.verifyTotp(tenantId, userId, "000000"))
+            .thenReturn(TotpVerifyResult(valid = false, status = RemoteDeviceStatus.PENDING))
+        whenever(identityClient.recordSignInFailed(userId)).thenThrow(IllegalStateException("identity down"))
+
+        val ex = assertThrows<LoginDeniedException> { service.login(totpRequest) }
+        assertEquals(AuthErrorCode.TOTP_INVALID, ex.errorCode)
     }
 
     @Test
@@ -441,6 +504,33 @@ class AuthServiceTest {
     }
 
     @Test
+    fun `ipPreview sends the user's IP-only groups to the policy engine next to the main group`() {
+        arrangeGeo()
+        val chennai = UUID.randomUUID(); val bangalore = UUID.randomUUID()
+        whenever(identityClient.lookupUser(tenantId, "alice@acme.com")).thenReturn(RemoteUserLookup(userId, groupId, listOf(chennai, bangalore)))
+        whenever(policyClient.evaluate(tenantId, userId, groupId, "US", "8.8.8.8", listOf(chennai, bangalore)))
+            .thenReturn(EvaluateResponse(allowed = true))
+
+        assertEquals(true, service.ipPreview(ipRequest).allowed)
+        verify(policyClient).evaluate(tenantId, userId, groupId, "US", "8.8.8.8", listOf(chennai, bangalore))
+    }
+
+    @Test
+    fun `a real sign-in sends the user's IP-only groups to the policy engine too`() {
+        val chennai = UUID.randomUUID()
+        whenever(identityClient.verifyPassword(tenantId, "alice@acme.com", "correct-password"))
+            .thenReturn(VerifyPasswordResponse(valid = true, userId = userId, status = RemoteUserStatus.ACTIVE, groupId = groupId, ipGroupIds = listOf(chennai)))
+        arrangeGeo()
+        whenever(policyClient.evaluate(tenantId, userId, groupId, "US", "8.8.8.8", listOf(chennai)))
+            .thenReturn(EvaluateResponse(allowed = false, reason = "source IP is not in allowedCidrs", policyScopeApplied = "OU"))
+
+        val ex = assertThrows<LoginDeniedException> { service.login(request) }
+
+        assertEquals(AuthErrorCode.POLICY_DENIED, ex.errorCode)
+        verify(policyClient).evaluate(tenantId, userId, groupId, "US", "8.8.8.8", listOf(chennai))
+    }
+
+    @Test
     fun `ipPreview refuses with POLICY_DENIED and the reason when the policy says the address is not allowed`() {
         arrangeGeo()
         whenever(identityClient.lookupUser(tenantId, "alice@acme.com")).thenReturn(RemoteUserLookup(userId, groupId))
@@ -481,7 +571,7 @@ class AuthServiceTest {
         assertEquals("LOCATION_UNVERIFIED", service.ipPreview(ipRequest).errorCode)
 
         arrangeGeo()
-        whenever(policyClient.evaluate(any(), anyOrNull(), anyOrNull(), any(), anyOrNull())).thenThrow(org.springframework.web.client.ResourceAccessException("policy-svc is down"))
+        whenever(policyClient.evaluate(any(), anyOrNull(), anyOrNull(), any(), anyOrNull(), any())).thenThrow(org.springframework.web.client.ResourceAccessException("policy-svc is down"))
         assertEquals("POLICY_UNAVAILABLE", service.ipPreview(ipRequest).errorCode)
     }
 
@@ -489,7 +579,7 @@ class AuthServiceTest {
     fun `ipPreview never checks a password, a second factor or a push, and records nothing`() {
         arrangeGeo()
         whenever(identityClient.lookupUser(any(), any())).thenReturn(RemoteUserLookup(userId, groupId))
-        whenever(policyClient.evaluate(any(), anyOrNull(), anyOrNull(), any(), anyOrNull())).thenReturn(EvaluateResponse(allowed = false, reason = "denied"))
+        whenever(policyClient.evaluate(any(), anyOrNull(), anyOrNull(), any(), anyOrNull(), any())).thenReturn(EvaluateResponse(allowed = false, reason = "denied"))
 
         service.ipPreview(ipRequest)
 

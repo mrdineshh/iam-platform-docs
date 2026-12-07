@@ -25,6 +25,12 @@ class GlobalExceptionHandler {
             ErrorResponse.of(HttpStatus.FORBIDDEN.value(), HttpStatus.FORBIDDEN.reasonPhrase, ex.message ?: "", request.requestURI, ex.errorCode.name),
         )
 
+    @ExceptionHandler(PasswordChangeRefusedException::class)
+    fun handlePasswordChangeRefused(ex: PasswordChangeRefusedException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+            ErrorResponse.of(HttpStatus.BAD_REQUEST.value(), HttpStatus.BAD_REQUEST.reasonPhrase, ex.message ?: "", request.requestURI, ex.code),
+        )
+
     @ExceptionHandler(LogoutSessionNotFoundException::class)
     fun handleLogoutNotFound(ex: LogoutSessionNotFoundException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
         error(HttpStatus.NOT_FOUND, ex.message ?: "", request)

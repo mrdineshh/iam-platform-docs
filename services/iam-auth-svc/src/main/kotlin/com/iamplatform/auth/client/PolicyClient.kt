@@ -15,6 +15,7 @@ data class EvaluateRequest(
     val ouId: UUID? = null,
     val country: String,
     val sourceIp: String? = null,
+    val extraOuIds: List<UUID> = emptyList(),
 )
 data class EvaluateResponse(
     val allowed: Boolean,
@@ -38,6 +39,8 @@ class PolicyClient(
         "policy-svc",
     )
 
-    fun evaluate(tenantId: UUID, userId: UUID?, ouId: UUID?, country: String, sourceIp: String?): EvaluateResponse =
-        client.post("/api/v1/evaluate", EvaluateRequest(tenantId, userId, ouId, country, sourceIp), EvaluateResponse::class.java)
+    fun evaluate(
+        tenantId: UUID, userId: UUID?, ouId: UUID?, country: String, sourceIp: String?, extraOuIds: List<UUID> = emptyList(),
+    ): EvaluateResponse =
+        client.post("/api/v1/evaluate", EvaluateRequest(tenantId, userId, ouId, country, sourceIp, extraOuIds), EvaluateResponse::class.java)
 }

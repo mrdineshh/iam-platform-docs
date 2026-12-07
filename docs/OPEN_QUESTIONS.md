@@ -180,3 +180,76 @@ the BRD at the time; BRD Section 5.5 (FR-5.1..5.13) is the source of truth.
   releases; revisit (object storage, a CDN) if releases become frequent or large. The agent does not care where bytes come from.
 - **OQ-38 -- One release stream for all tenants.** Releases are not per tenant (`iam_agent_releases` has no tenant column). A tenant that
   wants to stay on an older version has no control today; `PILOT`/`DRAFT` states exist but are not yet targeted at specific devices.
+
+## Multi-group IP restriction (docs/specs/multi-group-ip-SPEC.md), raised 2026-11-30
+
+- **OQ-39 -- Continuous enforcement (the PEP) never applies group (OU) IP rules today.** `iam-enforcement-svc` calls `/evaluate` with the tenant and user only
+  (no OU), so a group's allowed/blocked ranges are checked at sign-in but not on later requests; only tenant and per-user lists are. The multi-group feature needs the
+  group rules enforced continuously (AP-2). Proposed: send the primary OU and the extra IP-only groups when the tenant's switch is on. Consequence to confirm: a tenant
+  that already has group IP rules and switches the feature on will start having sessions ended mid-flight on blocked networks. **Needs the owner's confirmation before it is built.**
+- **OQ-40 -- What does an EMPTY allowed list mean on a group?** Treated as "no opinion" in the spec (adds nothing to the union). The alternative, "empty = block everyone",
+  would make a half-configured group lock its members out. Confirm.
+- **OQ-41 -- Regional (scoped) admins are NOT part of this build.** Owner's decision 2026-11-30: a branch/regional admin who sees only their own groups (FR-7.2, FR-7.4) is
+  a separate, larger feature (estimated 3-4 sessions). Until it exists every admin of a tenant sees and changes every group.
+- **OQ-42 -- "Only an admin can unlock" for wrong authenticator (2FA) codes is not part of this build.** The password lockout already supports "locked until an admin
+  unlocks" (Access policy, off by default). The 2FA lockout is separate: 5 wrong codes lock the device for 5 minutes and it unlocks by itself (iam-device-svc). Changing it
+  is a different change.
+- **OQ-43 -- Rolling a service back needs the database undo script first.** Flyway will not start an older image on a database that holds a newer migration, and the
+  currently running images (tagged `stable-before-multigroup-ip`) have no ignore setting. Each new migration therefore ships with a tested undo script (spec Section 7).
+- **OQ-44 -- The continuous-enforcement policy cache is keyed by user and country, not by IP.** A decision (allow or deny) is reused for 30 seconds for the
+  same user in the same country, so a user who moves to a different network in the same country can keep the earlier decision for up to 30 seconds. This was
+  already true for tenant and per-user IP lists; it now also applies to group lists. Adding the IP to the cache key would make a move take effect at once, at the
+  cost of more policy calls. Not changed in this build; confirm whether 30 seconds is acceptable.
+
+## Console-managed allowed email domains (docs/specs/console-allowed-domains-SPEC.md), raised 2026-12-02
+
+- **OQ-45 -- An empty console list switches the browser restriction OFF.** Following the agent's existing rule (empty list = feature off). An administrator
+  who clears the list by mistake opens Chrome/Edge sign-in to any account. Mitigation in the spec: a separate danger confirmation and a reason. Alternative:
+  require at least one domain and keep "off" for the installer only. **Confirm which the owner wants.**
+- **OQ-46 -- Removing only what the agent wrote.** To switch the restriction off or hand back to the installer list safely, the agent must remember which registry
+  values it wrote, so it never deletes values set by an organization's own Group Policy. If that record is lost (reinstall, reset) the agent will not remove
+  anything and the restriction stays until an administrator clears it on the laptop. Acceptable?
+- **OQ-47 -- Only the newest agent reads the list.** Laptops on older agents ignore the console list and keep their installer list; the console shows how many.
+  There is no way to force an update faster than the existing signed-update channel.
+- **OQ-48 -- Windows only.** The agent applies browser policy through the Windows registry. macOS and Linux agents (not built yet) would use managed-preference and
+  policy-file equivalents; the signed block is platform-neutral.
+
+## Force password change on first sign-in (docs/specs/force-password-change-SPEC.md), raised 2026-12-03
+
+- **OQ-49 -- It is enforced only when the tenant switch is on (off by default), and only for users an administrator created or reset after this build.** Users created
+  earlier are not marked and are never forced. Confirm that is wanted, or say if existing users should be forced once too.
+- **OQ-50 -- The user's new password is NOT pushed to Google Workspace.** If the tenant keeps Google passwords in step with the platform (the "also change in Google"
+  option), a user who changes the password on first sign-in leaves Google with the old temporary password. SSO users do not use the Google password, so this is
+  acceptable for the GRT set-up; say if Google should be updated too.
+- **OQ-51 -- The change step needs the temporary password but not the second factor.** Same strength as sign-in step one (password); the user still passes the second
+  factor afterwards, and no session exists until then. Confirm.
+- **OQ-52 -- A user who never changes the temporary password stays unable to sign in.** There is no expiry on the temporary password in this build (FR-3.3 not built).
+
+## Google sign-out page (docs/specs/google-signout-SPEC.md), raised 2026-12-03
+
+- **OQ-53 -- The sign-out page is a plain GET, so any web page can send a visitor's browser there and sign them out of the platform (a "logout CSRF").** The effect is
+  only that the person has to sign in again; nothing is revealed or changed. A GET is unavoidable because Google redirects the browser to the URL. Accepted as low risk;
+  say if a confirmation screen is wanted instead (it would stop the automatic sign-out Google's redirect is meant to trigger).
+
+## Password expiry (docs/specs/password-expiry-SPEC.md), raised 2026-12-06
+
+- **OQ-54 -- Existing passwords have no recorded age, so their N days start at the first correct sign-in after the setting is switched on.** Nobody is locked out when the
+  setting is enabled, but a password set long ago is not expired immediately either. Alternative: force everyone to change once at switch-on (set every date to "long ago").
+- **OQ-55 -- No warning before expiry in this build.** People find out at sign-in. A banner "your password expires in 7 days" is a later addition if wanted.
+- **OQ-56 -- Administrators are subject to expiry too.** They change it through the same step. There is no exemption (an expired administrator who cannot be reached would
+  need another administrator to reset the password).
+
+## App endpoints (found 2026-12-07 while adding launch-URL editing)
+
+- **OQ-57 -- The existing per-app admin endpoints (`/groups`, `/trusted-device`, `/pending-device` on OIDC clients and SAML SPs) check that the caller is an
+  admin of the tenant in the query string, but not that the app id belongs to that tenant.** An admin of one organization who learned another organization's app
+  id could change that app's group assignment or device rule. The new launch-URL endpoint does check ownership. Fixing the older ones is a small change; flagged
+  here rather than changed silently because it touches access control (Tier 3).
+
+## User profile and access (docs/specs/user-profile-and-access-SPEC.md), raised 2026-12-07
+
+- **OQ-58 -- Name changes are also sent to Google Workspace** (best effort; the platform name always changes, a Google failure is reported). Default taken: yes, for users on the
+  tenant's synced Google domain.
+- **OQ-59 -- Any tenant admin may give a person extra apps.** Revisit when the super admin / custom roles work (FR-7.2-7.4) is decided.
+- **OQ-60 -- Extra IP locations have no expiry.** A dated "temporary trip" option is not built.
+- **OQ-57 -- resolved 2026-12-07:** the per-app admin endpoints now refuse another organization's app.

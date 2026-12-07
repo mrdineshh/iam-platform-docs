@@ -6,6 +6,7 @@ import com.iamplatform.enforcement.client.GeoClient
 import com.iamplatform.enforcement.client.IdentityClient
 import com.iamplatform.enforcement.client.PolicyClient
 import com.iamplatform.enforcement.client.RemoteSession
+import com.iamplatform.enforcement.client.RemoteUser
 import com.iamplatform.enforcement.client.RemoteUserStatus
 import com.iamplatform.enforcement.client.SessionClient
 import com.iamplatform.servicekit.audit.ActorType
@@ -75,7 +76,7 @@ class EnforcementService(
             throw EnforcementDeniedException("location could not be verified")
         }
 
-        val decision = policyCache.get(session.tenantId, session.userId, country) ?: evaluateAndCache(session, request.sourceIp, country)
+        val decision = policyCache.get(session.tenantId, session.userId, country) ?: evaluateAndCache(session, request.sourceIp, country, user)
 
         if (!decision.allowed) {
             sessionClient.terminate(token, reason = decision.reason ?: "policy violation")
@@ -116,8 +117,8 @@ class EnforcementService(
         }
     }
 
-    private fun evaluateAndCache(session: RemoteSession, sourceIp: String, country: String): EvaluateResponse {
-        val evaluated = orNull { policyClient.evaluate(session.tenantId, session.userId, country, sourceIp) }
+    private fun evaluateAndCache(session: RemoteSession, sourceIp: String, country: String, user: RemoteUser): EvaluateResponse {
+        val evaluated = orNull { policyClient.evaluate(session.tenantId, session.userId, country, sourceIp, user.groupId, user.ipGroupIds) }
             ?: run {
                 audit(session, sourceIp, "policy could not be evaluated", terminate = false)
                 throw EnforcementDeniedException("policy could not be evaluated")
@@ -170,7 +171,7 @@ class EnforcementService(
         }
 
         val decision = policyCache.get(tenantId, userId, country) ?: run {
-            val evaluated = orNull { policyClient.evaluate(tenantId, userId, country, sourceIp) }
+            val evaluated = orNull { policyClient.evaluate(tenantId, userId, country, sourceIp, user.groupId, user.ipGroupIds) }
             if (evaluated == null) {
                 auditGateway(tenantId, userId, sourceIp, country, "policy could not be evaluated", terminate = false)
                 return GatewayCheckResult(allowed = false, reason = "policy could not be evaluated", country = country)

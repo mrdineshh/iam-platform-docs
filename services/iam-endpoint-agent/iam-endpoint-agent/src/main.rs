@@ -158,23 +158,27 @@ fn already_enrolled(device_id: impl std::fmt::Display) -> ! {
 async fn run_agent(config: AgentConfig, data_dir: PathBuf, shutdown: watch::Receiver<bool>) -> anyhow::Result<()> {
     let log: std::sync::Arc<dyn agent_core::local_log::LocalEventSink> = std::sync::Arc::new(platform::local_event_log());
     log.write("INFO", "agent.started", &format!("IAM endpoint agent {AGENT_VERSION} started"));
-    // Browser identity restriction (P1-19/20/23): applied at every start so a changed or tampered value is put
-    // back. A failure is logged loudly but does not stop posture reporting and heartbeats.
-    match agent_core::browser_policy::chromium_entries(&config.allowed_identity_domains) {
-        Ok(entries) if entries.is_empty() => {}
-        Ok(entries) => match agent_core::browser_policy::BrowserPolicyApplier::apply(&platform::browser_policy_applier(), &entries) {
-            Ok(()) => {
-                tracing::info!(count = entries.len(), "browser sign-in restriction applied (Chrome, Edge)");
-                log.write("INFO", "agent.browser_policy_applied", "browser sign-in restriction applied (Chrome, Edge)");
-            }
-            Err(err) => {
-                tracing::error!(%err, "could not apply the browser sign-in restriction");
-                log.write("ERROR", "agent.browser_policy_failed", &err.to_string());
-            }
-        },
-        Err(err) => tracing::error!(%err, "browser sign-in restriction not applied"),
+    // Browser identity restriction (P1-19/20/23): applied at every start so a changed or tampered value is put back. Which list: the one the
+    // Admin Console set last time (kept across restarts), otherwise the installer's. A failure is logged loudly but does not stop posture
+    // reporting and heartbeats.
+    let mut domains = agent_core::allowed_domains::AllowedDomainsManager::new(
+        std::sync::Arc::new(platform::browser_policy_applier()),
+        config.allowed_identity_domains.clone(),
+        data_dir.join("allowed-domains.json"),
+    );
+    match domains.apply_at_start() {
+        agent_core::allowed_domains::Outcome::Applied { source, domains: count } => {
+            tracing::info!(count, source = source.label(), "browser sign-in restriction applied (Chrome, Edge)");
+            log.write("INFO", "agent.browser_policy_applied", &format!("browser sign-in restriction applied (Chrome, Edge) from the {}", source.label()));
+        }
+        agent_core::allowed_domains::Outcome::Failed(err) => {
+            tracing::error!(%err, "could not apply the browser sign-in restriction");
+            log.write("ERROR", "agent.browser_policy_failed", &err);
+        }
+        _ => {}
     }
     let result = new_agent(config, data_dir)
+        .with_allowed_domains(domains)
         .with_local_log(log.clone())
         .with_browser_block(std::sync::Arc::new(PlatformBrowserBlock))
         .run(platform::posture_collector(), shutdown)

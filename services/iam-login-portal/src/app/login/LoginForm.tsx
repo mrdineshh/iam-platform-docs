@@ -4,7 +4,7 @@ import { BrandHeader } from "../BrandHeader";
 import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
 import { useFormStatus } from "react-dom";
 import QRCode from "qrcode";
-import { earlyDeviceCheckAction, earlyIpCheckAction, issueDeviceChallengeAction, loginAction, precheckAction } from "./actions";
+import { changePasswordAction, earlyDeviceCheckAction, earlyIpCheckAction, issueDeviceChallengeAction, loginAction, precheckAction } from "./actions";
 import { obtainDeviceProof, warmUpAgentPermission } from "@/lib/deviceProof";
 import { enterAction, type LoginStep } from "@/lib/loginSteps";
 import { initialLoginFormState } from "./types";
@@ -41,6 +41,12 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
   const [step, setStep] = useState<Step>("username");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // The "choose a new password" step (shown when an administrator set the password): the two boxes and the show/hide choice.
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
+  // Why the new password is being asked for: an administrator-set temporary password, or one past the organization's expiry.
+  const [changeReason, setChangeReason] = useState<"temporary" | "expired">("temporary");
   const [stepError, setStepError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -94,6 +100,11 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
     if (onEnter === "advance-password") {
       event.preventDefault();
       if (!checking) void handlePasswordNext();
+      return;
+    }
+    if (onEnter === "change-password") {
+      event.preventDefault();
+      if (!checking) void handleChangePassword();
       return;
     }
     if (!deviceSignIn || proofReady.current) {
@@ -200,8 +211,10 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
     }
   }
 
-  async function handlePasswordNext() {
-    if (!password) {
+  // `typed` is the new password right after a change (state has not caught up yet); otherwise the one in the box.
+  async function handlePasswordNext(typed?: string) {
+    const current = typed ?? password;
+    if (!current) {
       setStepError("Enter your password.");
       return;
     }
@@ -209,8 +222,16 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
     setChecking(true);
     try {
       const deviceProof = await proofForPasswordStep();
-      const result = await precheckAction({ tenantOverride, email, password, deviceProof });
+      const result = await precheckAction({ tenantOverride, email, password: current, deviceProof });
       if (!result.ok) {
+        // The password was right but an administrator set it: the person must choose their own before anything else.
+        if (result.errorCode === "PASSWORD_CHANGE_REQUIRED" || result.errorCode === "PASSWORD_EXPIRED") {
+          setChangeReason(result.errorCode === "PASSWORD_EXPIRED" ? "expired" : "temporary");
+          setNewPassword("");
+          setConfirmPassword("");
+          setStep("change-password");
+          return;
+        }
         setStepError(result.error);
         return;
       }
@@ -229,7 +250,39 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
     }
   }
 
-  const stepIndex = step === "username" ? 0 : step === "password" ? 1 : 2;
+  /** Replaces the temporary password, then carries on exactly as if the person had just typed the new one at the password step. */
+  async function handleChangePassword() {
+    if (!newPassword) {
+      setStepError("Enter a new password.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setStepError("The two passwords do not match.");
+      return;
+    }
+    setStepError(null);
+    setChecking(true);
+    let changed = false;
+    try {
+      const result = await changePasswordAction({ tenantOverride, email, currentPassword: password, newPassword });
+      if (!result.ok) {
+        setStepError(result.error);
+        return;
+      }
+      changed = true;
+    } finally {
+      setChecking(false);
+    }
+    if (changed) {
+      const next = newPassword;
+      setPassword(next);
+      setNewPassword("");
+      setConfirmPassword("");
+      await handlePasswordNext(next);
+    }
+  }
+
+  const stepIndex = step === "username" ? 0 : step === "password" || step === "change-password" ? 1 : 2;
 
   return (
     <>
@@ -291,7 +344,7 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
           <label className="login-form__field">
             Password
             <input
-              type="password"
+              type={showPasswords ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -299,8 +352,12 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
               autoFocus
             />
           </label>
+          <label className="checkbox-field">
+            <input type="checkbox" checked={showPasswords} onChange={(e) => setShowPasswords(e.target.checked)} />
+            Show password
+          </label>
           <div className="login-form__buttons">
-            <button type="button" onClick={handlePasswordNext} disabled={checking}>
+            <button type="button" onClick={() => void handlePasswordNext()} disabled={checking}>
               {checking ? "Checking…" : "Next"}
             </button>
             <button
@@ -308,6 +365,52 @@ export function LoginForm({ deviceSignIn = false, clientId, redirectUri, scope, 
               className="login-form__button--secondary login-form__button--back"
               disabled={checking}
               onClick={() => setStep("username")}
+            >
+              Back
+            </button>
+          </div>
+        </>
+      )}
+
+      {step === "change-password" && (
+        <>
+          <input type="hidden" name="email" value={email} />
+          <p className="hint">{email}</p>
+          <p>{changeReason === "expired" ? "Your password has expired. Choose a new password to continue." : "Your administrator set a temporary password. Choose a new password to continue."}</p>
+          <label className="login-form__field">
+            New password
+            <input
+              type={showPasswords ? "text" : "password"}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              required
+              autoComplete="new-password"
+              autoFocus
+            />
+          </label>
+          <label className="login-form__field">
+            Confirm new password
+            <input
+              type={showPasswords ? "text" : "password"}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              required
+              autoComplete="new-password"
+            />
+          </label>
+          <label className="checkbox-field">
+            <input type="checkbox" checked={showPasswords} onChange={(e) => setShowPasswords(e.target.checked)} />
+            Show password
+          </label>
+          <div className="login-form__buttons">
+            <button type="button" onClick={() => void handleChangePassword()} disabled={checking}>
+              {checking ? "Saving…" : "Change password and continue"}
+            </button>
+            <button
+              type="button"
+              className="login-form__button--secondary login-form__button--back"
+              disabled={checking}
+              onClick={() => setStep("password")}
             >
               Back
             </button>

@@ -25,6 +25,17 @@ object CidrMatcher {
 
     fun anyMatches(ip: String, cidrs: List<String>): Boolean = cidrs.any { matches(ip, it) }
 
+    private val IPV4_CIDR = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:/(\d{1,2}))?$""")
+
+    /** A plain IPv4 address or IPv4 range (a.b.c.d or a.b.c.d/n). Never resolves names. */
+    fun isValid(value: String): Boolean {
+        val m = IPV4_CIDR.matchEntire(value.trim()) ?: return false
+        val octets = m.groupValues.subList(1, 5).map { it.toInt() }
+        if (octets.any { it > 255 }) return false
+        val prefix = m.groupValues[5]
+        return prefix.isEmpty() || prefix.toInt() in 0..32
+    }
+
     private fun toInt(ip: String): Int? =
         try {
             val addr = InetAddress.getByName(ip)

@@ -1096,3 +1096,26 @@ code {
     display: none;
   }
 }
+/* User profile page (pages/UserProfilePage.tsx): one setting or action per row, label on the left, control on the right. */
+.profile-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--iam-border);
+}
+.profile-row:first-of-type {
+  border-top: none;
+}
+.profile-row > :first-child {
+  min-width: 0;
+}
+
+/* Users list: the whole row opens the person's profile. */
+.table-row--link {
+  cursor: pointer;
+}
+.table-row--link:hover td {
+  background: var(--iam-surface-alt, rgba(127, 127, 127, 0.06));
+}

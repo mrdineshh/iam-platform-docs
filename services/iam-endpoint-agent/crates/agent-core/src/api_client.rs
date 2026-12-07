@@ -83,6 +83,16 @@ pub struct BrowserControls {
     pub signature: String,
 }
 
+/// The email domains the tenant manages from the console, signed on their own (see `policy_verifier::AllowedDomainsVerdict`). Sent only for
+/// a tenant that manages a list; older platforms and unmanaged tenants send nothing and the agent keeps the list from its installer.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AllowedDomains {
+    pub managed: bool,
+    pub domains: Vec<String>,
+    pub signature: String,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DevicePolicyResponse {
@@ -102,6 +112,9 @@ pub struct DevicePolicyResponse {
     /// downstream (the cache on disk, local decisions) ever holds an unchecked claim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_controls: Option<BrowserControls>,
+    /// Raw and UNVERIFIED as received, same handling as `browser_controls`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_domains: Option<AllowedDomains>,
 }
 
 /// Talks to iam-tenant-svc's /api/v1/endpoint API (Section 10). enrollment/start is deliberately

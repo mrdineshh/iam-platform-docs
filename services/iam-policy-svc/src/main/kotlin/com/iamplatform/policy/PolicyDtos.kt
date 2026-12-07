@@ -2,6 +2,7 @@ package com.iamplatform.policy
 
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.util.UUID
 
@@ -39,6 +40,27 @@ data class PutPolicyRequest(
     val lockoutThreshold: Int? = null,
     val lockoutDurationMinutes: Int? = null,
     val lockoutPermanent: Boolean? = null,
+
+    // TENANT scope only. Null = leave the stored value unchanged (an older console that does not send it must not switch it off).
+    val multiGroupIpEnabled: Boolean? = null,
+    // Required (non-blank) when the request CHANGES multiGroupIpEnabled; kept in the audit log (spec 13.2).
+    @field:Size(max = 500)
+    val multiGroupIpReason: String? = null,
+
+    // TENANT scope only. Null = leave the stored value unchanged. A reason is required when the request CHANGES it.
+    val forcePasswordChangeEnabled: Boolean? = null,
+    @field:Size(max = 500)
+    val forcePasswordChangeReason: String? = null,
+
+    // USER scope only: extra IP locations for this person, ADDED to the OU's/organization's allowed list. Null = leave unchanged (a caller
+    // that does not know about it never wipes it); an empty list clears it.
+    @field:Size(max = 100)
+    val extraAllowedCidrs: List<String>? = null,
+
+    // TENANT scope only (FR-3.3). Null = leave the stored value unchanged; 0 = off; otherwise 1..3650 days. A reason is required when the value CHANGES.
+    val passwordExpiryDays: Int? = null,
+    @field:Size(max = 500)
+    val passwordExpiryReason: String? = null,
 )
 
 data class PolicyResponse(
@@ -66,6 +88,10 @@ data class PolicyResponse(
     val lockoutThreshold: Int?,
     val lockoutDurationMinutes: Int?,
     val lockoutPermanent: Boolean?,
+    val multiGroupIpEnabled: Boolean,
+    val forcePasswordChangeEnabled: Boolean,
+    val passwordExpiryDays: Int?,
+    val extraAllowedCidrs: List<String>?,
     val updatedAt: Instant,
 )
 
@@ -95,6 +121,10 @@ fun PolicyEntity.toResponse(): PolicyResponse =
         lockoutThreshold = lockoutThreshold,
         lockoutDurationMinutes = lockoutDurationMinutes,
         lockoutPermanent = lockoutPermanent,
+        multiGroupIpEnabled = multiGroupIpEnabled,
+        forcePasswordChangeEnabled = forcePasswordChangeEnabled,
+        passwordExpiryDays = passwordExpiryDays,
+        extraAllowedCidrs = extraAllowedCidrsList,
         updatedAt = updatedAt,
     )
 
@@ -104,6 +134,14 @@ data class EvaluateRequest(
 
     val ouId: UUID? = null,
     val userId: UUID? = null,
+
+    // The user's extra IP-only groups. Used only when the tenant has switched multi-group IP on; ignored otherwise.
+    @field:Size(max = 50)
+    val extraOuIds: List<UUID> = emptyList(),
+
+    // True when the caller is the continuous enforcement point. Such a call applies group rules only if the tenant switched
+    // multi-group IP on; with it off the call behaves exactly as it always did (tenant and user policy only).
+    val continuousCheck: Boolean = false,
 
     @field:NotBlank
     val country: String,
@@ -136,6 +174,12 @@ data class SecuritySettingsResponse(
     val lockoutThreshold: Int,
     val lockoutDurationMinutes: Int,
     val lockoutPermanent: Boolean,
+    // Multi-group IP switch. The identity service reads it so a user's IP-only groups count (for sign-in and for app access) only when it is on.
+    val multiGroupIpEnabled: Boolean = false,
+    // Force-password-change switch. The identity service reads it so a user's "must change password" mark is enforced only when it is on.
+    val forcePasswordChangeEnabled: Boolean = false,
+    // After how many days a password must be replaced (FR-3.3); 0 = off. The identity service reads it to decide whether a password has expired.
+    val passwordExpiryDays: Int = 0,
 ) {
     companion object {
         const val DEFAULT_MIN_LENGTH = 8

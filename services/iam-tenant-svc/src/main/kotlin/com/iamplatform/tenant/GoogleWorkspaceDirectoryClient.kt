@@ -209,6 +209,30 @@ class GoogleWorkspaceDirectoryClient {
     }
 
     /**
+     * Sets the Google account's first and last name (Directory API users.patch, `name`), kept in step with the platform when an admin edits them.
+     * Returns false when Google has no such user, true when it was applied.
+     */
+    fun setName(adminEmail: String, serviceAccountKey: GoogleServiceAccountKey, primaryEmail: String, firstName: String, lastName: String): Boolean {
+        val accessToken = fetchAccessToken(adminEmail, serviceAccountKey)
+        try {
+            directoryClient.patch()
+                .uri("/admin/directory/v1/users/{email}", primaryEmail)
+                .header("Authorization", "Bearer $accessToken")
+                // Google requires a non-empty family name; a person with only a first name gets the first name in both.
+                .body(mapOf("name" to mapOf("givenName" to firstName, "familyName" to lastName.ifBlank { firstName })))
+                .retrieve()
+                .toBodilessEntity()
+            return true
+        } catch (ex: org.springframework.web.client.HttpClientErrorException.NotFound) {
+            return false
+        } catch (ex: org.springframework.web.client.HttpClientErrorException) {
+            throw GoogleProvisioningException("Google Workspace name change failed: ${ex.statusCode.value()} ${ex.statusText}")
+        } catch (ex: Exception) {
+            throw GoogleProvisioningException("Google Workspace name change failed")
+        }
+    }
+
+    /**
      * Sets the Google account's password (Directory API users.patch, `password`). The new password is the same one an admin
      * just set on the platform. Returns false when Google has no such user, true when it was applied. The password is never
      * included in an error message or a log line.

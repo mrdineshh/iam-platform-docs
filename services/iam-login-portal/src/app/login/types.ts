@@ -28,3 +28,14 @@ export type PrecheckActionResult =
   | { ok: true; mfaRequired: true; enrollmentRequired: true; totpSecret?: string; provisioningUri?: string }
   | { ok: true; mfaRequired: true; enrollmentRequired: false }
   | { ok: false; error: string; errorCode?: string };
+
+// Input/output for changePasswordAction (actions.ts), the "choose a new password" step shown when an administrator set the password.
+export interface ChangePasswordActionInput {
+  tenantOverride: string | null;
+  email: string;
+  // The temporary password the person just typed.
+  currentPassword: string;
+  newPassword: string;
+}
+
+export type ChangePasswordActionResult = { ok: true } | { ok: false; error: string; errorCode?: string };

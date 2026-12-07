@@ -2679,3 +2679,59 @@ any login work itself.
   and the console warns when only the platform password changed. A Google failure never undoes the platform change. Tests: tenant UserLifecycleControllerTest 22.
   Found: the deploy script ships only the named service folders, so a change to `iam-service-kit` does not reach the VM; the 204-no-body PATCH therefore lives in
   `IdentityClient` instead of the kit. Console: a tenant logo (Branding page URL) shows in the sidebar and a larger one on the sign-in page.
+- **2026-12-02 -- Console-managed allowed email domains for the endpoint agent (agent 0.3.6, server and console). Tier 2.**
+  Owner's reason: with many customers each needing different domains, a fixed installer list (one MSI per change) does not scale.
+  Spec `docs/specs/console-allowed-domains-SPEC.md`. Server (tenant-svc V17): `tenant_browser_controls.allowed_identity_domains` (NULL = not managed
+  from the console, '' = managed and empty, list = managed), endpoints `PUT /api/v1/endpoint/allowed-domains` and `POST .../reset` with a required
+  reason and admin-actor audit (`tenant.allowed_domains.changed` / `.reset_to_installer`), strict domain rules (same as the agent's), and a third,
+  separately signed block in the device policy (only for tenants that manage a list, so everyone else is byte-for-byte unchanged). Console: an
+  "Allowed email domains" card on Endpoint Security. Agent 0.3.6: verifies the block (tenant/device/policy bound, domains well formed), the console
+  list replaces the installer list and survives restarts, an empty managed list switches the restriction off by removing ONLY registry values it wrote
+  and only while unchanged (OQ-46), a bad block is ignored and reported once. Decisions taken as proposed: console list wins when set (D2); empty
+  list = restriction off (D3, OQ-45 still open for the owner). Tests: tenant 302, agent 211, console domain parser 6. Verified on the demo server:
+  migration V17 applied, endpoint refuses a fake session. NOT yet done: installing 0.3.6 on a real laptop and publishing the signed release (needs the
+  operator's agent-release key); until then no laptop reads the list. Rollback: tag `stable-before-allowed-domains` (server) and
+  `stable-agent-before-allowed-domains` (agent source), tagged server images, Cloud SQL backup, tested undo `docs/rollback/tenant-V17-undo.sql`;
+  the agent never accepts an older release (OQ-35), so a bad agent release is fixed by publishing a newer one.
+- **2026-12-03 -- Force password change on first sign-in (identity V7, policy V6, auth, tenant client, login portal, admin console). Tier 3 questions raised as OQ-49..52, defaults taken.**
+  Owner's request: a user who gets a temporary password must change it at first login. Spec `docs/specs/force-password-change-SPEC.md`. A `must_change_password` mark on the user
+  (set whenever an administrator or the platform chooses the password) is enforced only while the tenant's `force_password_change_enabled` switch (policy-svc, default OFF, reason
+  required and audited) is on. iam-auth-svc stops `login` and `precheck` right after the location decision with 403 `PASSWORD_CHANGE_REQUIRED`, before any second factor, device
+  rule or session (AP-1: same engine, AP-3: no session around it); a new `/login/change-password` re-checks the temporary password exactly like a sign-in (lockout counting, location
+  rules), refuses weak or unchanged passwords, clears the mark and issues no session. Both sign-in screens (portal and admin console) show a "choose a new password" step and then
+  carry on from the password step with the new password. Fails closed: if identity cannot read the switch, a marked user is asked to change. Users created before this build are not
+  marked. NOT done: pushing the new password to Google (OQ-50), password expiry/history/breach screening. Tests: policy 7, identity 14, auth 10 new; all suites green.
+  Rollback: switch off (no data change), tag `stable-before-force-password-change`, tagged images, tested undo scripts `docs/rollback/policy-V6-undo.sql` and `identity-V7-undo.sql`.
+- **2026-12-03 -- Google sign-out page (`/saml/signout`, `/signed-out`) on the login portal. Tier 3 question raised as OQ-53, default taken.**
+  Owner's request: signing out of Google must end the platform session so the next Google sign-in asks for the password and second factor. Google Workspace SAML has no
+  single logout; its supported way is the SSO profile's "Sign-out page URL". The page ends the caller's own platform session (auth-svc logout, audited as `session.terminated`)
+  and clears the SSO cookie, best effort, redirecting only to its own signed-out page. The launchpad Sign out button now shares the same helper. Limits: only runs on an explicit
+  Google sign-out. Spec `docs/specs/google-signout-SPEC.md`; 4 new tests (portal total 96). Rollback: remove the URL in Google Admin; tag `stable-before-google-signout`.
+- **2026-12-06 -- Password expiry, FR-3.3 (policy V7, identity V8, auth, portal, admin console). Tier 3 questions raised as OQ-54..56, defaults taken.**
+  Customer GRT asked for a 90-day option. Per-tenant `password_expiry_days` on the TENANT policy (0 = off, default; reason required and audited). iam-identity-svc records
+  `password_changed_at` and reports `passwordExpired` on verify-password; iam-auth-svc stops login/precheck with 403 `PASSWORD_EXPIRED` right after the location decision and
+  accepts the person's own change at `/login/change-password` (the step built for temporary passwords). Existing users' clock starts at their first correct sign-in after the
+  switch-on. Fails open for expiry (not closed) if settings cannot be read. Spec `docs/specs/password-expiry-SPEC.md`. Rollback: set 0, tag `stable-before-password-expiry`,
+  tested undo scripts `docs/rollback/policy-V7-undo.sql`, `identity-V8-undo.sql`.
+- **2026-12-07 -- Login portal remembers the organization a browser last signed in to (`iam_tenant` cookie). Tier 2; found from a customer report.**
+  GRT reported that after signing out and clicking "Sign in again" they landed on another company's sign-in page. Cause, reproduced: the portal serves every organization from one address
+  and takes the organization from `?tenant=`; a page opened without it fell back to the platform default (Econz), so `/portal`, the page after a sign-out and the new signed-out page showed
+  Econz to everyone. Now a successful sign-in (portal, OIDC and Google/SAML) sets a 30-day, httpOnly `iam_tenant` cookie holding the subdomain (validated on every read, a hint only, never a
+  credential); `/portal`, the launchpad and its Sign out, the signed-out page, `/saml/signout` and the agent enrollment handoff use it before the default. An explicit `?tenant=` always wins.
+  Not changed: the platform default itself (`LOGIN_PORTAL_DEFAULT_TENANT`), which still applies to a browser that has never signed in; removing it would break the demo's bare `/portal` link, so it is the
+  owner's call. Tests: 5 new (portal total 101). Rollback: tag `stable-before-tenant-memory`, redeploy the previous portal image; no data change.
+- **2026-12-07 -- App launch URLs can be edited and may contain `{email}` (tenant-svc, portal and console launchpads). Tier 2; from a GRT report.**
+  GRT's Google Workspace tile landed on their other IdP (Akku) because Google uses the domain-wide SSO profile when it does not know the user yet. Root cause and real
+  fix are in GRT's Google Admin (assign our profile to the top-level OU). Backup on our side: an admin can now edit an app's launch URL (own tenant only, https only,
+  `{email}` the only placeholder, reason audited with before/after) and both launchpads put the signed-in person's encoded email in place of `{email}`, so the tile can
+  hand Google the email (for example `AccountChooser?Email={email}&continue=...`). Whether Google then routes by OU is Google's behaviour and must be tested on GRT.
+  The existing app endpoints (groups, trusted device) still do not check that the app id belongs to the caller's tenant; noted as OQ-57. Spec `docs/specs/launch-url-SPEC.md`.
+- **2026-12-07 -- One OU per user, per-user extra IPs and apps on a user profile page, editable first/last name; "IP only" OUs removed. Tier 3 (owner-approved).**
+  Spec `docs/specs/user-profile-and-access-SPEC.md`. Policy V8 `extra_allowed_cidrs` (USER scope, ADDED to the OU's/organization's allowed list; a tenant hard cap and any block still
+  win; never creates a restriction where none applies); OU rules now always apply during the session too (the multi-group switch is retired; both live tenants had it on).
+  Identity V9 first/last name (existing display names split at the last space), `PATCH /users/{id}/name`. Tenant V18 `user_app_grants` (apps given to one person on top of their OU's;
+  counted by the launchpad and the SSO access check), name change with best-effort Google sync, an OU required on create and when moving a user, and the OQ-57 ownership checks on
+  the per-app admin endpoints. Admin console: Users list opens a one-column profile page (Profile, OU, Sign-in rules, Apps, Security, Danger zone); IP-only creation removed.
+  Data migration (owner-approved, dry run shown first): GRT insurancehelpdesk's "Entire Group ip" IPs became extra IPs; Econz jm's two IP-only IPs became jm's own list (exactly the same
+  access); rs moved into OU Ratnesh Test (already allow-any-IP); 6 IP-only OUs made normal; backups in identity_db (`backup_20261207_*`), undo `docs/rollback/ip-only-migration-20261207-undo.sql`.
+  Rollback for the code: tag `stable-before-user-profile`, tagged images, Cloud SQL backup, undo scripts policy-V8 / identity-V9 / tenant-V18.
