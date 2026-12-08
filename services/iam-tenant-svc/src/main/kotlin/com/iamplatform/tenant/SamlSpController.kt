@@ -26,7 +26,7 @@ class SamlSpController(
         @Valid @RequestBody request: CreateSamlSpRequest,
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<SamlSpResponse> {
-        adminAccessGuard.requireTenantAdmin(sessionToken, request.tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, request.tenantId, "add a connected app")
         return ResponseEntity.status(HttpStatus.CREATED).body(service.createSamlSp(request).toResponse())
     }
 
@@ -65,7 +65,7 @@ class SamlSpController(
         @Valid @RequestBody request: SetLaunchUrlRequest,
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<SamlSpResponse> {
-        adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change an app's launch URL")
         val actor = adminAccessGuard.requireValidSession(sessionToken).userId.toString()
         return ResponseEntity.ok(service.setLaunchUrl(id, tenantId, request.launchUrl, actor, request.reason).toResponse())
     }
@@ -77,7 +77,7 @@ class SamlSpController(
         @RequestBody request: SetPendingDeviceRequest,
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<SetPendingDeviceRequest> {
-        adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change an app's device rule")
         service.requireOwnedBy(id, tenantId)
         service.setAllowPendingDevice(id, request.allowed)
         return ResponseEntity.ok(request)
@@ -90,7 +90,7 @@ class SamlSpController(
         @RequestBody request: SetTrustedDeviceRequest,
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<SetTrustedDeviceRequest> {
-        adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change an app's device rule")
         service.requireOwnedBy(id, tenantId)
         service.setRequireTrustedDevice(id, request.required)
         return ResponseEntity.ok(request)

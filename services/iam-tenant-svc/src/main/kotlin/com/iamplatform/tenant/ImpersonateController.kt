@@ -80,6 +80,8 @@ class ImpersonateController(
         val target = identityClient.listUsers(request.tenantId).find { it.id == request.targetUserId }
             ?: throw CannotImpersonateException("No such user in this tenant")
 
+        // Switching into an administrator's account is super-only.
+        adminAccessGuard.requireCanManage(sessionToken, request.tenantId, target.role)
         val issued = sessionClient.issue(request.tenantId, request.targetUserId, httpRequest.remoteAddr)
 
         // Audited unconditionally, success path only reached this far --

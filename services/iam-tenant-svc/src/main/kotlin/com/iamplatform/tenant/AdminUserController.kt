@@ -56,6 +56,8 @@ class AdminUserController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<CreatedUserResponse> {
         adminAccessGuard.requireTenantAdmin(sessionToken, request.tenantId)
+        // Creating an administrator is super-only (docs/specs/super-admin-SPEC.md).
+        if (request.role.isAdmin) adminAccessGuard.requireSuperAdmin(sessionToken, request.tenantId, "create an administrator")
         // Every user is in exactly one OU, checked BEFORE anything is created.
         val groupId = request.groupId ?: throw InvalidUserRequestException("Choose an OU for this user.")
         if (groupClient.listGroups(request.tenantId).none { it.id == groupId }) {
@@ -187,6 +189,8 @@ class AdminUserController(
         if (user == null || user.tenantId != tenantId) {
             throw UserNotFoundForDeletionException(id)
         }
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, user.role)
+        adminAccessGuard.requireNotLastSuperAdmin(tenantId, user)
 
         identityClient.deleteUser(id)
         userAppGrants.deleteByUserId(id)
@@ -241,6 +245,7 @@ class AdminUserController(
         if (user == null || user.tenantId != tenantId) {
             throw UserNotFoundForDeletionException(id)
         }
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, user.role)
         val admin = adminAccessGuard.requireValidSession(sessionToken)
 
         identityClient.unlockUser(id)

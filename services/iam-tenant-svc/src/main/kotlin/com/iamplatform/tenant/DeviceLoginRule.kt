@@ -122,7 +122,7 @@ class DeviceLoginRuleService(
     fun check(request: LoginDeviceCheckRequest): LoginDeviceCheckResponse {
         val tenantId = request.tenantId!!
         val userId = request.userId!!
-        if (request.role.equals("ADMIN", ignoreCase = true)) return ALLOWED
+        if (request.role.equals("ADMIN", ignoreCase = true) || request.role.equals("SUPER_ADMIN", ignoreCase = true)) return ALLOWED
         if (!isRequired(tenantId)) return ALLOWED
 
         val verdict = gate.evaluateDevice(tenantId, userId, request.deviceId, allowPending = false)
@@ -212,6 +212,7 @@ class DeviceLoginRuleController(
     ): ResponseEntity<DeviceLoginRuleResponse> {
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change the laptop sign-in rule")
         service.set(tenantId, request.requireTrustedDevice!!, admin.userId.toString(), request.reason!!.trim(), httpRequest.remoteAddr)
         return ResponseEntity.ok(DeviceLoginRuleResponse(request.requireTrustedDevice))
     }

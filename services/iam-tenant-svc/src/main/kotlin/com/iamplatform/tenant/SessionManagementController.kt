@@ -61,6 +61,7 @@ class SessionManagementController(
     ): ResponseEntity<List<SessionSummary>> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
         requireUserInTenant(userId, tenantId)
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, identityClient.findUser(userId)?.role)
         val callerSessionId = adminAccessGuard.requireValidSession(sessionToken).sessionId
         return ResponseEntity.ok(sessionClient.listForUser(tenantId, userId).map { it.toSummary(callerSessionId) })
     }
@@ -74,6 +75,7 @@ class SessionManagementController(
     ): ResponseEntity<RevokedSessionsResponse> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
         requireUserInTenant(userId, tenantId)
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, identityClient.findUser(userId)?.role)
         val admin = adminAccessGuard.requireValidSession(sessionToken)
 
         val count = sessionClient.listForUser(tenantId, userId).size
@@ -92,6 +94,7 @@ class SessionManagementController(
     ): ResponseEntity<Void> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
         requireUserInTenant(userId, tenantId)
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, identityClient.findUser(userId)?.role)
         val admin = adminAccessGuard.requireValidSession(sessionToken)
 
         sessionClient.terminateOneForUser(tenantId, userId, sessionId, "admin-revoked-by-${admin.userId}")

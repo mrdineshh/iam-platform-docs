@@ -11,7 +11,11 @@ import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestClient
 import java.util.UUID
 
-enum class RemoteUserRole { ADMIN, USER }
+// SUPER_ADMIN: an admin with the extra super-only powers (docs/specs/super-admin-SPEC.md). Everywhere an admin is meant, a super admin is too.
+enum class RemoteUserRole { ADMIN, USER, SUPER_ADMIN }
+
+/** An administrator of any kind (ADMIN or SUPER_ADMIN). */
+val RemoteUserRole?.isAdmin: Boolean get() = this == RemoteUserRole.ADMIN || this == RemoteUserRole.SUPER_ADMIN
 enum class RemoteUserStatus { ACTIVE, SUSPENDED }
 
 data class RemoteUser(
@@ -127,6 +131,10 @@ class IdentityClient(
             throw UpstreamBadRequestException(body?.message ?: "The request was rejected.", body?.errorCode)
         }
     }
+
+    /** Changes a person's role (USER, ADMIN, SUPER_ADMIN). Super admin only; checked and audited by UserProfileController. */
+    fun updateRole(userId: UUID, role: RemoteUserRole): RemoteUser =
+        client.patch("/api/v1/users/$userId/role", mapOf("role" to role.name), RemoteUser::class.java)
 
     /** The person's first and last name (identity sets the display name to "First Last"). The admin is gated and audited by UserProfileController. */
     fun updateName(userId: UUID, firstName: String, lastName: String): RemoteUser =

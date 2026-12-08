@@ -197,6 +197,7 @@ class BrowserControlsController(
     ): ResponseEntity<BrowserControlsResponse> {
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change endpoint security settings")
         service.setBlockPersonalMicrosoft(tenantId, request.blockPersonalMicrosoft!!, admin.userId.toString(), request.reason!!.trim(), httpRequest.remoteAddr)
         return ResponseEntity.ok(BrowserControlsResponse(request.blockPersonalMicrosoft, service.allowedIdentityDomains(tenantId)))
     }
@@ -218,6 +219,7 @@ class AllowedDomainsController(
     ): ResponseEntity<BrowserControlsResponse> {
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change endpoint security settings")
         service.setAllowedDomains(tenantId, request.domains!!, admin.userId.toString(), request.reason!!.trim(), httpRequest.remoteAddr)
         return ResponseEntity.ok(BrowserControlsResponse(service.isBlockingPersonalMicrosoft(tenantId), service.allowedIdentityDomains(tenantId)))
     }
@@ -232,6 +234,7 @@ class AllowedDomainsController(
     ): ResponseEntity<BrowserControlsResponse> {
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change endpoint security settings")
         service.resetAllowedDomains(tenantId, admin.userId.toString(), request.reason!!.trim(), httpRequest.remoteAddr)
         return ResponseEntity.ok(BrowserControlsResponse(service.isBlockingPersonalMicrosoft(tenantId), service.allowedIdentityDomains(tenantId)))
     }

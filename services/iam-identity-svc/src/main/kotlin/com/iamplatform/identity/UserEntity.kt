@@ -17,7 +17,11 @@ enum class GroupKind { STANDARD, IP_ONLY }
 // Added for Service 14 (iam-admin-console) -- see docs/DECISIONS.md.
 // BUILD_PLAN.md's "two fixed roles" deviation (D3), actually implemented
 // for the first time here.
-enum class UserRole { ADMIN, USER }
+// SUPER_ADMIN: an admin with the extra super-only powers (docs/specs/super-admin-SPEC.md). Everywhere an admin is meant, a super admin is too.
+enum class UserRole { ADMIN, USER, SUPER_ADMIN;
+
+    val isAdmin: Boolean get() = this == ADMIN || this == SUPER_ADMIN
+}
 
 @Entity
 @Table(name = "users")

@@ -28,9 +28,33 @@ class AdminAccessGuard(
         }
         val user = identityClient.findUser(session.userId)
             ?: throw AdminAccessDeniedException("user for this session no longer exists")
-        if (user.role != RemoteUserRole.ADMIN) {
+        if (!user.role.isAdmin) {
             throw AdminAccessDeniedException("admin role required")
         }
+    }
+
+    /**
+     * Super-only actions (docs/specs/super-admin-SPEC.md section 2): managing admins, the organization-wide policy, integrations and endpoint-security
+     * settings. [what] completes "Only a super admin can ..." so a normal admin sees exactly why. Returns the caller's session.
+     */
+    fun requireSuperAdmin(sessionToken: String, tenantId: UUID, what: String): RemoteSession {
+        requireTenantAdmin(sessionToken, tenantId)
+        val session = requireValidSession(sessionToken)
+        val user = identityClient.findUser(session.userId) ?: throw AdminAccessDeniedException("user for this session no longer exists")
+        if (user.role != RemoteUserRole.SUPER_ADMIN) throw AdminAccessDeniedException("Only a super admin can $what.")
+        return session
+    }
+
+    /** Acting on another person's account: only a super admin may act on an ADMIN or SUPER_ADMIN account. */
+    fun requireCanManage(sessionToken: String, tenantId: UUID, targetRole: RemoteUserRole?) {
+        if (targetRole.isAdmin) requireSuperAdmin(sessionToken, tenantId, "manage an administrator's account")
+    }
+
+    /** There is always at least one active SUPER_ADMIN per company: suspending, deleting or demoting the last one is refused. */
+    fun requireNotLastSuperAdmin(tenantId: UUID, target: RemoteUser) {
+        if (target.role != RemoteUserRole.SUPER_ADMIN) return
+        val activeSupers = identityClient.listUsers(tenantId).count { it.role == RemoteUserRole.SUPER_ADMIN && it.status == RemoteUserStatus.ACTIVE && it.id != target.id }
+        if (activeSupers == 0) throw InvalidUserRequestException("This is the last super admin of the organization. Make someone else super admin first.")
     }
 
     /**

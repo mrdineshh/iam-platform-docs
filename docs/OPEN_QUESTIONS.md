@@ -253,3 +253,13 @@ the BRD at the time; BRD Section 5.5 (FR-5.1..5.13) is the source of truth.
 - **OQ-59 -- Any tenant admin may give a person extra apps.** Revisit when the super admin / custom roles work (FR-7.2-7.4) is decided.
 - **OQ-60 -- Extra IP locations have no expiry.** A dated "temporary trip" option is not built.
 - **OQ-57 -- resolved 2026-12-07:** the per-app admin endpoints now refuse another organization's app.
+
+## Super admin (docs/specs/super-admin-SPEC.md), raised 2026-12-08
+
+- **OQ-61 -- Three tenant-svc endpoints answer without a signed-in admin: `GET /oidc-clients/{id}`, `verify-secret` and `SAML SP by-entity-id`.** They are called by
+  other services (oidcprovider-svc) but are reachable through the API. Moving them under `/internal/` (or checking the caller) is a small change; flagged because it touches
+  access control (Tier 3).
+- **OQ-62 -- The demo VM firewall rule `allow-iam-platform-demo` exposes service ports 3001, 3002, 5173, 8082, 8085, 8087, 8089, 8090 to the internet over plain HTTP,
+  bypassing Caddy.** Confirmed: `http://<vm-ip>:8087/internal/login/enrollment` is processed directly while the same path through the proxy is refused. Recommended: allow
+  only 80/443 (and reach Grafana through SSH or the proxy). Waiting for the owner's OK because it changes what is reachable.
+- **OQ-63 -- A platform-level super admin (across organizations) is not built.** Only a per-organization super admin exists.

@@ -6,7 +6,7 @@ export interface AdminUserListEntry {
   email: string;
   displayName: string;
   status: "ACTIVE" | "SUSPENDED";
-  role: "ADMIN" | "USER";
+  role: "ADMIN" | "USER" | "SUPER_ADMIN";
   groupId: string | null;
   locked?: boolean;
   lockedUntil?: string | null;
@@ -23,7 +23,7 @@ export interface ImpersonateResult {
   userId: string;
   email: string;
   displayName: string;
-  role: "ADMIN" | "USER";
+  role: "ADMIN" | "USER" | "SUPER_ADMIN";
   expiresAt: string;
 }
 

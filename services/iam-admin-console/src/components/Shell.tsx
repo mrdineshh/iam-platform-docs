@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { clearSession, isAdmin, loadImpersonationOriginal, loadSession } from "@/lib/session";
+import { clearSession, isAdmin, isSuperAdmin, loadImpersonationOriginal, loadSession } from "@/lib/session";
 import { logout } from "@/lib/auth";
 import { useIdleTimeout } from "@/lib/useIdleTimeout";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -10,7 +10,18 @@ import { Icon, type IconName } from "@/components/icons";
 import { BackLink } from "@/components/ui";
 
 // Where the "back" link on each page leads. The dashboard is the top level, so it has none.
+
+// Pages whose settings only a super admin may change (docs/specs/super-admin-SPEC.md section 2). A normal admin can still look; the server refuses changes.
+const SUPER_ONLY_PAGES: Record<string, string> = {
+  "/policy": "the organization-wide access policy",
+  "/branding": "the sign-in page branding",
+  "/google-workspace": "the Google Workspace connection",
+  "/endpoint-security": "the endpoint security settings (approving or revoking a single laptop is still open to every admin)",
+  "/clients/setup": "add connected apps",
+};
+
 const BACK_TARGETS: Record<string, { to: string; label: string }> = {
+  "/activity": { to: "/", label: "Dashboard" },
   "/apps": { to: "/", label: "Dashboard" },
   "/my-security": { to: "/", label: "Dashboard" },
   "/users": { to: "/", label: "Dashboard" },
@@ -47,6 +58,13 @@ export function Shell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const admin = isAdmin(session);
+  const superAdmin = isSuperAdmin(session);
+  const superOnly = admin && !superAdmin ? SUPER_ONLY_PAGES[location.pathname] : undefined;
+  const superNotice = superOnly ? (
+    <div className="alert alert--info" role="status" style={{ margin: "16px 24px 0" }}>
+      View only: only a super admin can change {superOnly}.
+    </div>
+  ) : null;
 
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1");
   const [adminOpen, setAdminOpen] = useState(() => {
@@ -125,6 +143,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </button>
         <div className="shell__body shell__body--full">
           {backBar}
+          {superNotice}
           {children}
         </div>
       </div>
@@ -192,6 +211,7 @@ export function Shell({ children }: { children: ReactNode }) {
                   <NavLink to="/policy" icon="lock" label="Access policy" active={location.pathname === "/policy"} />
                   <NavLink to="/endpoint-security" icon="device" label="Endpoint Security" active={location.pathname === "/endpoint-security"} />
                   <NavLink to="/branding" icon="palette" label="Branding" active={location.pathname === "/branding"} />
+                  {superAdmin && <NavLink to="/activity" icon="shield" label="Admin activity" active={location.pathname === "/activity"} />}
                   {canOnboard && <NavLink to="/onboard" icon="groups" label="Onboard organization" active={location.pathname === "/onboard"} />}
                 </div>
               )}
@@ -206,7 +226,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <span className="shell__identity-text">
               <span className="shell__identity-name">{identityLabel}</span>
               <span className="shell__identity-meta">
-                {admin ? "Admin" : "User"}
+                {superAdmin ? "Super admin" : admin ? "Admin" : "User"}
                 {session?.tenantName ? ` · ${session.tenantName}` : ""}
               </span>
             </span>
@@ -219,6 +239,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <div className="shell__body">
         {backBar}
+        {superNotice}
         {children}
       </div>
     </div>

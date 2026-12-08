@@ -2735,3 +2735,10 @@ any login work itself.
   Data migration (owner-approved, dry run shown first): GRT insurancehelpdesk's "Entire Group ip" IPs became extra IPs; Econz jm's two IP-only IPs became jm's own list (exactly the same
   access); rs moved into OU Ratnesh Test (already allow-any-IP); 6 IP-only OUs made normal; backups in identity_db (`backup_20261207_*`), undo `docs/rollback/ip-only-migration-20261207-undo.sql`.
   Rollback for the code: tag `stable-before-user-profile`, tagged images, Cloud SQL backup, undo scripts policy-V8 / identity-V9 / tenant-V18.
+- **2026-12-08 -- Super admin per organization (FR-7.2). Tier 3 (owner-approved).** Spec `docs/specs/super-admin-SPEC.md`. New role SUPER_ADMIN next to ADMIN and USER; a super admin
+  is an admin everywhere. Super-only: managing admins (role changes, acting on an admin's account), the organization-wide (TENANT) policy, integrations (Google Workspace,
+  provisioning, new apps, launch URLs, device rules on apps, branding) and endpoint security (browser controls, allowed domains, device sign-in rule). Every admin keeps OU and user
+  rules and normal users. The last active super admin cannot be deleted, suspended or demoted; nobody changes their own role; role changes are audited with a reason
+  (`tenant.user.role_changed`). Super admins are never locked out by failed attempts. "Admin activity" page in the console (view only) reads admin events from audit-svc through a
+  new internal-only endpoint. Identity V10 made the first admin of each organization super admin (admin@econz.net, admin@grtjewels.com). Also fixed: OIDC client creation
+  had no admin check. Rollback: tag `stable-before-super-admin`, tagged images, Cloud SQL backup "before super-admin (2026-12-08)", undo `docs/rollback/identity-V10-undo.sql`.

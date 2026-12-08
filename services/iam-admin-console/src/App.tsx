@@ -7,6 +7,7 @@ import { AppSetupPage } from "@/pages/AppSetupPage";
 import { PolicyPage } from "@/pages/PolicyPage";
 import { UsersPage } from "@/pages/UsersPage";
 import { UserProfilePage } from "@/pages/UserProfilePage";
+import { AdminActivityPage } from "@/pages/AdminActivityPage";
 import { MySecurityPage } from "@/pages/MySecurityPage";
 import { LaunchpadPage } from "@/pages/LaunchpadPage";
 import { SwitchUserPage } from "@/pages/SwitchUserPage";
@@ -64,6 +65,14 @@ export function App() {
           element={
             <ProtectedRoute>
               <UsersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/activity"
+          element={
+            <ProtectedRoute>
+              <AdminActivityPage />
             </ProtectedRoute>
           }
         />

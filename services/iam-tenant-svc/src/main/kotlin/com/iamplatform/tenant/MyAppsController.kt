@@ -49,7 +49,7 @@ class MyAppsController(
         val user = identityClient.findUser(session.userId)
             ?: throw AdminAccessDeniedException("user for this session no longer exists")
 
-        val (clients, sps) = if (user.role == RemoteUserRole.ADMIN) {
+        val (clients, sps) = if (user.role.isAdmin) {
             oidcClientService.listClients(tenantId) to samlSpService.listSamlSps(tenantId)
         } else {
             // Main group plus IP-only groups (reported only while the tenant's multi-group IP switch is on); apps are combined.

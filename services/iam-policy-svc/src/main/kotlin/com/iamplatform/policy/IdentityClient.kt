@@ -10,7 +10,8 @@ import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestClient
 import java.util.UUID
 
-enum class RemoteUserRole { ADMIN, USER }
+// SUPER_ADMIN: an admin with the extra super-only powers (docs/specs/super-admin-SPEC.md).
+enum class RemoteUserRole { ADMIN, USER, SUPER_ADMIN }
 
 data class RemoteUser(val id: UUID, val tenantId: UUID, val role: RemoteUserRole)
 

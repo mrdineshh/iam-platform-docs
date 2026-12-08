@@ -5,7 +5,7 @@ export interface Me {
   id: string;
   email: string | null;
   displayName: string | null;
-  role: "ADMIN" | "USER";
+  role: "ADMIN" | "USER" | "SUPER_ADMIN";
 }
 
 /**

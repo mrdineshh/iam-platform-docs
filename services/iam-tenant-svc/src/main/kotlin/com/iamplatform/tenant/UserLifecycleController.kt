@@ -103,6 +103,7 @@ class UserLifecycleController(
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         val user = requireUserInTenant(id, tenantId)
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, user.role)
 
         deviceClient.resetDevice(tenantId, id)
 
@@ -138,6 +139,7 @@ class UserLifecycleController(
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         val user = requireUserInTenant(id, tenantId)
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, user.role)
 
         identityClient.setPassword(id, request.password)
         // The platform password is already changed; whatever happens in Google is reported, never undone.
@@ -215,6 +217,7 @@ class UserLifecycleController(
     ): ResponseEntity<List<TargetResult>> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
         val user = requireUserInTenant(id, tenantId)
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, user.role)
         val active = user.status != RemoteUserStatus.SUSPENDED
         val results = provisioningService.reconcile(
             ProvisionUser(id, tenantId, user.email ?: "", user.displayName ?: "", active),
@@ -226,6 +229,8 @@ class UserLifecycleController(
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         val user = requireUserInTenant(id, tenantId)
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, user.role)
+        if (suspend) adminAccessGuard.requireNotLastSuperAdmin(tenantId, user)
         // An admin suspending themselves would lock the tenant out of the console.
         if (suspend && admin.userId == id) throw CannotSuspendSelfException()
 

@@ -9,8 +9,8 @@ import { listSamlSps, type SamlSp } from "@/lib/samlSps";
 import { getAppGroups } from "@/lib/appGroups";
 import { parseRanges } from "@/lib/bulkParse";
 import { summarizeTargets } from "@/lib/provisioning";
-import { fullName, getUserAppGrants, setUserAppGrants, updateUserName, type UserAppGrants } from "@/lib/userProfile";
-import { loadSession } from "@/lib/session";
+import { fullName, getUserAppGrants, setUserAppGrants, updateUserName, updateUserRole, type UserAppGrants } from "@/lib/userProfile";
+import { isSuperAdmin, loadSession, ROLE_LABELS, type Role } from "@/lib/session";
 import { UpstreamError } from "@/lib/http";
 import { Alert, AppIcon, Avatar, BackLink, PendingLabel, SkeletonRows, StatusBadge } from "@/components/ui";
 import { useConfirm, useConfirmReason, useToast } from "@/components/feedback";
@@ -154,6 +154,34 @@ export function UserProfilePage() {
     } finally {
       setSavingName(false);
     }
+  }
+
+  // ---- Role (super admin only; the server also refuses changing your own role and removing the last super admin)
+  const superAdmin = isSuperAdmin(session);
+  const targetIsAdmin = user.role !== "USER";
+  async function changeRole(next: Role) {
+    if (next === user!.role) return;
+    const reason = await confirmReason({
+      title: `Make ${user!.displayName} ${ROLE_LABELS[next].toLowerCase()}?`,
+      message:
+        next === "SUPER_ADMIN"
+          ? "A super admin can manage admins, the organization-wide policy, integrations and endpoint security."
+          : next === "ADMIN"
+            ? "An admin manages users, OUs, app access and devices, but not admins or organization-wide settings."
+            : "They will lose all administrator rights.",
+      confirmLabel: "Change role",
+      danger: next === "USER",
+    });
+    if (!reason) return;
+    await run("role", async () => {
+      try {
+        await updateUserRole(session.tenantId, id, next, reason, session.token);
+        toast.success(`${user!.displayName} is now ${ROLE_LABELS[next].toLowerCase()}.`);
+        await load();
+      } catch (err) {
+        toast.error(err instanceof UpstreamError && (err.status === 400 || err.status === 403) && err.message ? err.message : errorMessage(err));
+      }
+    });
   }
 
   // ---- OU
@@ -325,7 +353,7 @@ export function UserProfilePage() {
             <div className="field-hint">{user.email}</div>
           </div>
           <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-            <StatusBadge tone={user.role === "ADMIN" ? "info" : "neutral"}>{user.role}</StatusBadge>
+            <StatusBadge tone={user.role === "USER" ? "neutral" : "info"}>{ROLE_LABELS[user.role]}</StatusBadge>
             {user.locked ? (
               <StatusBadge tone="danger">Locked</StatusBadge>
             ) : (
@@ -349,6 +377,22 @@ export function UserProfilePage() {
             <PendingLabel pending={savingName} idle="Save name" busy="Saving…" />
           </button>
         </div>
+      </Section>
+
+      {/* Role */}
+      <Section title="Role" description="User, admin, or super admin. Only a super admin can change roles.">
+        <Row label="Role" value={ROLE_LABELS[user.role]}>
+          {superAdmin && user.email !== session.email && (
+            <select value={user.role} disabled={busy === "role"} onChange={(e) => void changeRole(e.target.value as Role)}>
+              <option value="USER">User</option>
+              <option value="ADMIN">Admin</option>
+              <option value="SUPER_ADMIN">Super admin</option>
+            </select>
+          )}
+        </Row>
+        {!superAdmin && targetIsAdmin && (
+          <p className="field-hint">This person is an administrator: only a super admin can change their account, password, 2FA or status.</p>
+        )}
       </Section>
 
       {/* 2. OU */}

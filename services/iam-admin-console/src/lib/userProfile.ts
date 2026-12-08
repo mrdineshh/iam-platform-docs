@@ -52,3 +52,32 @@ export async function setUserAppGrants(
 export function fullName(first: string, last: string): string {
   return [first.trim(), last.trim()].filter((p) => p.length > 0).join(" ");
 }
+
+/** Changes a person's role. Super admin only; a reason is required and kept in the audit log. */
+export async function updateUserRole(
+  tenantId: string,
+  userId: string,
+  role: "USER" | "ADMIN" | "SUPER_ADMIN",
+  reason: string,
+  sessionToken: string,
+): Promise<void> {
+  await http.patch(`${config.tenantSvcUrl}/api/v1/admin/users/${userId}/role?tenantId=${encodeURIComponent(tenantId)}`, { role, reason }, { sessionToken });
+}
+
+export interface AdminActivityRow {
+  occurredAt: string;
+  actorId: string;
+  actorEmail: string | null;
+  actorName: string | null;
+  action: string;
+  result: string;
+  reason: string | null;
+  sourceIp: string | null;
+}
+
+/** Administrator actions in this organization, newest first (super admin only). */
+export async function listAdminActivity(tenantId: string, page: number, sessionToken: string): Promise<AdminActivityRow[]> {
+  return http.get<AdminActivityRow[]>(`${config.tenantSvcUrl}/api/v1/admin/activity?tenantId=${encodeURIComponent(tenantId)}&page=${page}`, {
+    sessionToken,
+  });
+}

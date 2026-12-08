@@ -39,8 +39,17 @@ export function clearSession(): void {
 }
 
 export function isAdmin(session: AdminSession | null): boolean {
-  return session?.role === "ADMIN";
+  return session?.role === "ADMIN" || session?.role === "SUPER_ADMIN";
 }
+
+/** Super admin: an admin who may also manage admins, the organization-wide policy, integrations and endpoint security (docs/specs/super-admin-SPEC.md). */
+export function isSuperAdmin(session: AdminSession | null): boolean {
+  return session?.role === "SUPER_ADMIN";
+}
+
+export type Role = "USER" | "ADMIN" | "SUPER_ADMIN";
+
+export const ROLE_LABELS: Record<Role, string> = { USER: "User", ADMIN: "Admin", SUPER_ADMIN: "Super admin" };
 
 /** Stashes the current (real admin) session, then makes `targetSession` the active one. */
 export function startImpersonation(targetSession: AdminSession): void {

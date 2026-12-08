@@ -7,7 +7,7 @@ export interface CreatedUser {
   tenantId: string;
   email: string;
   displayName: string;
-  role: "ADMIN" | "USER";
+  role: "ADMIN" | "USER" | "SUPER_ADMIN";
   totpSecret: string;
   provisioningUri: string;
   googleWorkspaceProvisioned: boolean;
@@ -44,7 +44,7 @@ export async function createUser(
   email: string,
   displayName: string,
   password: string,
-  role: "ADMIN" | "USER",
+  role: "ADMIN" | "USER" | "SUPER_ADMIN",
   sessionToken: string,
   createInGoogleWorkspace: boolean = true,
   googleWorkspaceLicenseSkuId: string = DEFAULT_GOOGLE_WORKSPACE_LICENSE_SKU_ID,

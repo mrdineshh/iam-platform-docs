@@ -41,6 +41,7 @@ class ProvisioningController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<ScimConnectionView> {
         adminAccessGuard.requireTenantAdmin(sessionToken, request.tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, request.tenantId, "change an app's provisioning connection")
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         return ResponseEntity.ok(service.upsert(request, admin.userId))
     }
@@ -52,6 +53,7 @@ class ProvisioningController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<Void> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "remove an app's provisioning connection")
         service.delete(tenantId, id, adminAccessGuard.requireValidSession(sessionToken).userId)
         return ResponseEntity.noContent().build()
     }

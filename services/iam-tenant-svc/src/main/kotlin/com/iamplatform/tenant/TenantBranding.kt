@@ -142,6 +142,7 @@ class TenantBrandingController(
         httpRequest: jakarta.servlet.http.HttpServletRequest,
     ): ResponseEntity<BrandingResponse> {
         adminAccessGuard.requireTenantAdmin(sessionToken, request.tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, request.tenantId, "change the sign-in page branding")
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         return ResponseEntity.ok(brandingService.update(request, admin.userId, httpRequest.remoteAddr).toResponse())
     }

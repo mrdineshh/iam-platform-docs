@@ -22,7 +22,12 @@ class OidcClientController(
 ) {
 
     @PostMapping
-    fun createClient(@Valid @RequestBody request: CreateOidcClientRequest): ResponseEntity<CreatedOidcClientResponse> {
+    fun createClient(
+        @Valid @RequestBody request: CreateOidcClientRequest,
+        @RequestHeader("X-Session-Token") sessionToken: String,
+    ): ResponseEntity<CreatedOidcClientResponse> {
+        // Until 2026-12-07 this had no login check at all (reachable through the public address). It is an integration change: super admin only.
+        adminAccessGuard.requireSuperAdmin(sessionToken, request.tenantId, "add a connected app")
         val (client, secret) = service.createClient(request)
         return ResponseEntity.status(HttpStatus.CREATED).body(
             CreatedOidcClientResponse(
@@ -77,7 +82,7 @@ class OidcClientController(
         @Valid @RequestBody request: SetLaunchUrlRequest,
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<OidcClientResponse> {
-        adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change an app's launch URL")
         val actor = adminAccessGuard.requireValidSession(sessionToken).userId.toString()
         return ResponseEntity.ok(service.setLaunchUrl(id, tenantId, request.launchUrl, actor, request.reason).toResponse())
     }
@@ -89,7 +94,7 @@ class OidcClientController(
         @RequestBody request: SetPendingDeviceRequest,
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<SetPendingDeviceRequest> {
-        adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change an app's device rule")
         service.requireOwnedBy(id, tenantId)
         service.setAllowPendingDevice(id, request.allowed)
         return ResponseEntity.ok(request)
@@ -102,7 +107,7 @@ class OidcClientController(
         @RequestBody request: SetTrustedDeviceRequest,
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<SetTrustedDeviceRequest> {
-        adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change an app's device rule")
         service.requireOwnedBy(id, tenantId)
         service.setRequireTrustedDevice(id, request.required)
         return ResponseEntity.ok(request)

@@ -29,7 +29,12 @@ class PolicyController(
         @Valid @RequestBody request: PutPolicyRequest,
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<PolicyResponse> {
-        val adminId = adminAccessGuard.requireTenantAdmin(sessionToken, request.tenantId)
+        // The organization-wide policy is super-only; OU and user rules stay with every admin (docs/specs/super-admin-SPEC.md).
+        val adminId = if (request.scope == PolicyScope.TENANT) {
+            adminAccessGuard.requireSuperAdmin(sessionToken, request.tenantId, "change the organization-wide access policy")
+        } else {
+            adminAccessGuard.requireTenantAdmin(sessionToken, request.tenantId)
+        }
         return ResponseEntity.ok(policyService.putPolicy(request, adminId.toString()).toResponse())
     }
 

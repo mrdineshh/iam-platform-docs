@@ -21,6 +21,11 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.util.UUID
 
+data class UpdateUserRoleRequest(
+    @field:jakarta.validation.constraints.NotNull val role: RemoteUserRole?,
+    @field:NotBlank @field:Size(max = 500) val reason: String,
+)
+
 data class UpdateUserNameRequest(
     @field:NotBlank @field:Size(max = 127) val firstName: String,
     @field:Size(max = 127) val lastName: String = "",
@@ -54,6 +59,7 @@ class UserProfileController(
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
         val admin = adminAccessGuard.requireValidSession(sessionToken)
         val before = requireUserInTenant(id, tenantId)
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, before.role)
 
         val updated = identityClient.updateName(id, request.firstName.trim(), request.lastName.trim())
         val google = googleNameStep(tenantId, updated, request)
@@ -87,6 +93,41 @@ class UserProfileController(
         } catch (ex: GoogleProvisioningException) {
             UpdateUserNameResponse(user, "FAILED", ex.message)
         }
+    }
+
+    /**
+     * Changes a person's role (docs/specs/super-admin-SPEC.md). Super admin only. A super admin cannot change their own role (another super admin must), and
+     * the organization always keeps at least one active super admin. Audited with the reason and before -> after.
+     */
+    @PatchMapping("/{id}/role")
+    fun updateRole(
+        @PathVariable id: UUID,
+        @RequestParam tenantId: UUID,
+        @Valid @RequestBody request: UpdateUserRoleRequest,
+        @RequestHeader("X-Session-Token") sessionToken: String,
+        httpRequest: HttpServletRequest,
+    ): ResponseEntity<RemoteUser> {
+        val admin = adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change someone's role")
+        val target = requireUserInTenant(id, tenantId)
+        val newRole = request.role!!
+        if (target.id == admin.userId) throw InvalidUserRequestException("You can't change your own role. Ask another super admin.")
+        if (target.role == newRole) return ResponseEntity.ok(target)
+        if (newRole != RemoteUserRole.SUPER_ADMIN) adminAccessGuard.requireNotLastSuperAdmin(tenantId, target)
+
+        val updated = identityClient.updateRole(id, newRole)
+        auditPublisher.publish(
+            AuditEvent(
+                correlationId = CorrelationId.get(),
+                tenantId = tenantId,
+                actorType = ActorType.ADMIN,
+                actorId = admin.userId.toString(),
+                action = "tenant.user.role_changed",
+                result = AuditResult.SUCCESS,
+                reason = "${request.reason.trim()} (user=$id ${target.email}; ${target.role} -> $newRole)".take(480),
+                sourceIp = httpRequest.remoteAddr,
+            ),
+        )
+        return ResponseEntity.ok(updated)
     }
 
     @GetMapping("/{id}/app-grants")

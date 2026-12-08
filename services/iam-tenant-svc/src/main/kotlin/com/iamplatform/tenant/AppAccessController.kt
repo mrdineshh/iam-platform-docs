@@ -38,7 +38,7 @@ class AppAccessService(
         } ?: return AppAccessResponse(false, "app not found")
 
         if (appTenantId != sessionTenantId) return AppAccessResponse(false, "app belongs to another organization")
-        if (role == RemoteUserRole.ADMIN) return AppAccessResponse(true)
+        if (role.isAdmin) return AppAccessResponse(true)
         // An app given to this person on their profile page (docs/specs/user-profile-and-access-SPEC.md), on top of their OU's.
         if (userId != null && userAppGrants.existsByUserIdAndAppKindAndAppId(userId, kind, appId)) return AppAccessResponse(true)
         // The user's main group plus their IP-only groups (those are reported only while the tenant switched multi-group IP on).

@@ -12,6 +12,7 @@ import { listTenantUsers, type AdminUserListEntry } from "@/lib/impersonate";
 import { getPolicy } from "@/lib/policy";
 import { listGroups, isIpOnly, type Group } from "@/lib/groups";
 import { fullName } from "@/lib/userProfile";
+import { isSuperAdmin, ROLE_LABELS } from "@/lib/session";
 import { getGoogleWorkspaceConfig } from "@/lib/googleWorkspace";
 import { loadSession } from "@/lib/session";
 import { getTenant } from "@/lib/tenant";
@@ -72,7 +73,7 @@ export function UsersPage() {
   const [lastName, setLastName] = useState("");
   const [groupId, setGroupId] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<"ADMIN" | "USER">("USER");
+  const [role, setRole] = useState<"ADMIN" | "USER" | "SUPER_ADMIN">("USER");
   const [createInGoogleWorkspace, setCreateInGoogleWorkspace] = useState(true);
   const [googleWorkspaceConfigured, setGoogleWorkspaceConfigured] = useState(false);
   const [googleWorkspaceLicenseSkuId, setGoogleWorkspaceLicenseSkuId] = useState(
@@ -334,9 +335,11 @@ Temporary password: ${handover.password}`)
 
             <label className="login-form__field">
               Role
-              <select value={role} onChange={(e) => setRole(e.target.value as "ADMIN" | "USER")}>
+              <select value={role} onChange={(e) => setRole(e.target.value as "ADMIN" | "USER" | "SUPER_ADMIN")}>
                 <option value="USER">User</option>
-                <option value="ADMIN">Admin</option>
+                {/* Creating an administrator is super-only (docs/specs/super-admin-SPEC.md). */}
+                {isSuperAdmin(session) && <option value="ADMIN">Admin</option>}
+                {isSuperAdmin(session) && <option value="SUPER_ADMIN">Super admin</option>}
               </select>
             </label>
           </div>
@@ -441,7 +444,7 @@ Temporary password: ${handover.password}`)
                   </td>
                   <td>{u.groupId ? groupName(u.groupId) : <StatusBadge tone="warning">No OU</StatusBadge>}</td>
                   <td>
-                    <StatusBadge tone={u.role === "ADMIN" ? "info" : "neutral"}>{u.role}</StatusBadge>
+                    <StatusBadge tone={u.role === "USER" ? "neutral" : "info"}>{ROLE_LABELS[u.role]}</StatusBadge>
                   </td>
                   <td>
                     {u.locked ? (

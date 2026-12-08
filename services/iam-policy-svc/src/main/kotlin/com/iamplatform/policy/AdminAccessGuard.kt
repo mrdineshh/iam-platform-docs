@@ -21,9 +21,17 @@ class AdminAccessGuard(
         }
         val user = identityClient.findUser(session.userId)
             ?: throw AdminAccessDeniedException("user for this session no longer exists")
-        if (user.role != RemoteUserRole.ADMIN) {
+        if (user.role != RemoteUserRole.ADMIN && user.role != RemoteUserRole.SUPER_ADMIN) {
             throw AdminAccessDeniedException("admin role required")
         }
         return session.userId
+    }
+
+    /** Super-only actions (docs/specs/super-admin-SPEC.md section 2): the organization-wide policy. Returns the super admin's user id. */
+    fun requireSuperAdmin(sessionToken: String, tenantId: UUID, what: String): UUID {
+        val adminId = requireTenantAdmin(sessionToken, tenantId)
+        val user = identityClient.findUser(adminId) ?: throw AdminAccessDeniedException("user for this session no longer exists")
+        if (user.role != RemoteUserRole.SUPER_ADMIN) throw AdminAccessDeniedException("Only a super admin can $what.")
+        return adminId
     }
 }

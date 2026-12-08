@@ -14,7 +14,8 @@ import java.util.UUID
 enum class RemoteUserStatus { ACTIVE, SUSPENDED }
 
 // Added for Service 14 (iam-admin-console) -- see docs/DECISIONS.md.
-enum class RemoteUserRole { ADMIN, USER }
+// SUPER_ADMIN: an admin with the extra super-only powers (docs/specs/super-admin-SPEC.md). Everywhere an admin is meant, a super admin is too.
+enum class RemoteUserRole { ADMIN, USER, SUPER_ADMIN }
 
 data class VerifyPasswordRequest(val tenantId: UUID, val email: String, val password: String)
 data class VerifyPasswordResponse(

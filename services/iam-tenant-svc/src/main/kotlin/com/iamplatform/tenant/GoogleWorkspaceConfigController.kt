@@ -46,6 +46,7 @@ class GoogleWorkspaceConfigController(
         @RequestHeader("X-Session-Token") sessionToken: String,
     ): ResponseEntity<GoogleWorkspaceConfigResponse> {
         adminAccessGuard.requireTenantAdmin(sessionToken, request.tenantId)
+        adminAccessGuard.requireSuperAdmin(sessionToken, request.tenantId, "change the Google Workspace connection")
         return ResponseEntity.ok(service.setConfig(request).toResponse())
     }
 
