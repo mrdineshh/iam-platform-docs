@@ -2,6 +2,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import { config } from "@/lib/config";
+import { sessionUsableHere, REAL_IP_HEADER } from "@/lib/networkCheck";
 import { findTenantBySubdomain, resolveTenantSubdomain } from "@/lib/tenant";
 import { rememberedTenant } from "@/lib/rememberedTenant";
 import { brandStyle, safeLogoUrl } from "@/lib/branding";
@@ -39,6 +40,10 @@ export default async function AppsPage({
 
   const ssoToken = (await cookies()).get(config.ssoCookieName)?.value;
   if (!ssoToken) {
+    redirect(portalUrl(tenantOverride));
+  }
+  // Re-checked on every visit, not only at sign-in (docs/specs/continuous-network-check-SPEC.md).
+  if (!(await sessionUsableHere(ssoToken, requestHeaders.get(REAL_IP_HEADER) ?? "", correlationId))) {
     redirect(portalUrl(tenantOverride));
   }
 

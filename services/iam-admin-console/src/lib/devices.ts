@@ -130,6 +130,26 @@ export async function setLoginRule(tenantId: string, required: boolean, reason: 
 }
 
 /**
+ * Network rule for enrolled laptops (docs/specs/device-network-check-SPEC.md): when on, a laptop that reports a public IP its owner's rules
+ * do not allow signs the owner out of the platform, connected apps and Google Workspace. Off by default.
+ */
+export async function getNetworkRule(tenantId: string, sessionToken: string): Promise<boolean> {
+  const r = await http.get<{ signOutOnNetworkChange: boolean }>(
+    `${config.tenantSvcUrl}/api/v1/endpoint/network-rule?tenantId=${encodeURIComponent(tenantId)}`,
+    { sessionToken },
+  );
+  return r.signOutOnNetworkChange;
+}
+
+export async function setNetworkRule(tenantId: string, on: boolean, reason: string, sessionToken: string): Promise<void> {
+  await http.put<unknown>(
+    `${config.tenantSvcUrl}/api/v1/endpoint/network-rule?tenantId=${encodeURIComponent(tenantId)}`,
+    { signOutOnNetworkChange: on, reason },
+    { sessionToken },
+  );
+}
+
+/**
  * Tenant-wide browser control: block personal Microsoft (Outlook, Hotmail, live.com) sign-in in Chrome and Edge on enrolled laptops.
  * Off by default. Laptops pick it up from their signed policy within a few minutes, and only agents from 0.3.5 on act on it.
  */

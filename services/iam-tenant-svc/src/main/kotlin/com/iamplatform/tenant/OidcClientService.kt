@@ -74,6 +74,30 @@ class OidcClientService(
     }
 
     /** OQ-57: an administrator may only change their own organization's apps. Another organization's app answers "not found". */
+    /** docs/specs/sign-out-everywhere-SPEC.md: own organization only, validated, audited with before/after. */
+    @org.springframework.transaction.annotation.Transactional
+    fun setLogoutUrl(id: UUID, tenantId: UUID, rawLogoutUrl: String?, actorId: String, reason: String): OidcClientEntity {
+        val app = repository.findById(id).orElseThrow { OidcClientNotFoundException(id) }
+        if (app.tenantId != tenantId) throw OidcClientNotFoundException(id)
+        val cleaned = LogoutUrls.normalize(rawLogoutUrl)
+        val before = app.logoutUrl
+        app.logoutUrl = cleaned
+        repository.save(app)
+
+        auditPublisher.publish(
+            AuditEvent(
+                correlationId = CorrelationId.get(),
+                tenantId = app.tenantId,
+                actorType = ActorType.ADMIN,
+                actorId = actorId,
+                action = "oidc_client.logout_url.changed",
+                result = AuditResult.SUCCESS,
+                reason = "${reason.trim()} (app=${app.name}; before=${before ?: "none"}; after=${cleaned ?: "none"})".take(480),
+            ),
+        )
+        return app
+    }
+
     fun requireOwnedBy(id: UUID, tenantId: UUID) {
         val client = repository.findById(id).orElseThrow { OidcClientNotFoundException(id) }
         if (client.tenantId != tenantId) throw OidcClientNotFoundException(id)

@@ -27,8 +27,13 @@ import tools.jackson.databind.ObjectMapper
 private data class DeviceTenantPolicyDefaults(
     val autoApproveCorporate: Boolean = true,
     val maxDevicesPerUser: Int = 5,
-    val heartbeatIntervalSeconds: Int = 300,
+    // One minute (was 5): a laptop that moves to another network is noticed within a minute even when the agent cannot tell the two networks
+    // apart (docs/specs/device-network-check-SPEC.md). The agent accepts anything from 30 s up.
+    val heartbeatIntervalSeconds: Int = 60,
     val postureIntervalSeconds: Int = 900,
+    // How long a signed policy stays valid. It used to be three heartbeats (900 s); kept at 15 minutes so a shorter heartbeat does not
+    // make a short outage look like an expired policy.
+    val policyValiditySeconds: Long = 900,
     val agentFailureMode: FailureMode = FailureMode.RISK_BASED,
     val certificateTtlSeconds: Long = Duration.ofDays(90).seconds,
     val enrollmentTransactionTtlSeconds: Long = 300,
@@ -638,7 +643,7 @@ class DeviceTrustService(
         // Whole seconds, so the JSON the agent receives and the epoch seconds that were signed can
         // never disagree about the instant (no sub-second part to truncate differently on each side).
         val now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
-        val expiresAt = now.plusSeconds(DEFAULT_POLICY.heartbeatIntervalSeconds.toLong() * 3)
+        val expiresAt = now.plusSeconds(DEFAULT_POLICY.policyValiditySeconds)
         val canonical = DevicePolicyCanonical.encode(
             tenantId = tenantId,
             deviceId = deviceId,

@@ -19,6 +19,7 @@ pub mod integrity;
 pub mod key_provider;
 pub mod local_api;
 pub mod local_log;
+pub mod network_watch;
 pub mod policy_state;
 pub mod posture;
 pub mod policy_verifier;

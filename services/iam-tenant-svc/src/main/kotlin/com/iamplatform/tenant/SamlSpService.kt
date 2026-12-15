@@ -96,6 +96,30 @@ class SamlSpService(
         return sp
     }
 
+    /** docs/specs/sign-out-everywhere-SPEC.md: own organization only, validated, audited with before/after. */
+    @Transactional
+    fun setLogoutUrl(id: UUID, tenantId: UUID, rawLogoutUrl: String?, actorId: String, reason: String): SamlSpEntity {
+        val app = repository.findById(id).orElseThrow { SamlSpNotFoundException(id) }
+        if (app.tenantId != tenantId) throw SamlSpNotFoundException(id)
+        val cleaned = LogoutUrls.normalize(rawLogoutUrl)
+        val before = app.logoutUrl
+        app.logoutUrl = cleaned
+        repository.save(app)
+
+        auditPublisher.publish(
+            AuditEvent(
+                correlationId = CorrelationId.get(),
+                tenantId = app.tenantId,
+                actorType = ActorType.ADMIN,
+                actorId = actorId,
+                action = "saml_sp.logout_url.changed",
+                result = AuditResult.SUCCESS,
+                reason = "${reason.trim()} (app=${app.name}; before=${before ?: "none"}; after=${cleaned ?: "none"})".take(480),
+            ),
+        )
+        return app
+    }
+
     /** OQ-57: an administrator may only change their own organization's apps. Another organization's app answers "not found". */
     fun requireOwnedBy(spId: UUID, tenantId: UUID) {
         val sp = repository.findById(spId).orElseThrow { SamlSpNotFoundException(spId) }

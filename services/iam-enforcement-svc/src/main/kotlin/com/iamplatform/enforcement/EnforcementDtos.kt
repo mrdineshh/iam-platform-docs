@@ -8,6 +8,9 @@ data class EnforceRequest(
     // docs/DECISIONS.md, Service 7 entry, and contracts/iam-enforcement-svc.yaml.
     @field:NotBlank
     val sourceIp: String,
+    // The console and the login portal re-check only the session, the user and the network/location rules
+    // (docs/specs/continuous-network-check-SPEC.md): a laptop's approval state decides app access, not whether the console stays open.
+    val checkDevice: Boolean = true,
 )
 
 data class EnforceResponse(

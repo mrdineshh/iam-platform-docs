@@ -5,6 +5,10 @@ export const config = {
   authSvcUrl: process.env.AUTH_SVC_URL ?? "http://iam-auth-svc:8080",
   tenantSvcUrl: process.env.TENANT_SVC_URL ?? "http://iam-tenant-svc:8080",
   oidcProviderSvcUrl: process.env.OIDCPROVIDER_SVC_URL ?? "http://iam-oidcprovider-svc:8080",
+  // The PEP: re-checks an existing sign-in against the network rules before it is reused (docs/specs/continuous-network-check-SPEC.md).
+  enforcementSvcUrl: process.env.ENFORCEMENT_SVC_URL ?? "http://iam-enforcement-svc:8080",
+  // Only for local development without server.js (no real-IP header): set NETWORK_CHECK_ENABLED=false.
+  networkCheckEnabled: (process.env.NETWORK_CHECK_ENABLED ?? "true") !== "false",
 
   // The platform's own subdomain suffix (FR-6.2), e.g. a request to
   // "acme.platform.example.com" resolves tenant subdomain "acme". Local

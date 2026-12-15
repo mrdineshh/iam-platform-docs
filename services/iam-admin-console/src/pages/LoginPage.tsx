@@ -18,6 +18,7 @@ export function LoginPage() {
   const [searchParams] = useSearchParams();
   const tenantOverride = searchParams.get("tenant");
   const signedOutForIdle = searchParams.get("reason") === "idle";
+  const signedOutForNetwork = searchParams.get("reason") === "network";
 
   const [step, setStep] = useState<Step>("credentials");
   const [email, setEmail] = useState("");
@@ -228,6 +229,12 @@ export function LoginPage() {
           <li className="login-steps__item login-steps__item--done" />
           <li className={step !== "credentials" ? "login-steps__item login-steps__item--done" : "login-steps__item"} />
         </ol>
+
+        {signedOutForNetwork && !error && step === "credentials" && (
+          <p className="login-form__pending" role="status">
+            You were signed out because you are no longer on an allowed network. Sign in again from an allowed network.
+          </p>
+        )}
 
         {signedOutForIdle && !error && step === "credentials" && (
           <p className="login-form__pending" role="status">

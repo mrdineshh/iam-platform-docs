@@ -23,6 +23,7 @@ import javax.xml.transform.stream.StreamResult
 private const val SAML_NS = "urn:oasis:names:tc:SAML:2.0:assertion"
 private const val SAMLP_NS = "urn:oasis:names:tc:SAML:2.0:protocol"
 private const val XMLNS_NS = "http://www.w3.org/2000/xmlns/"
+private const val SOAP_NS = "http://schemas.xmlsoap.org/soap/envelope/"
 
 data class SamlAssertionRequest(
     val idpEntityId: String,
@@ -31,6 +32,16 @@ data class SamlAssertionRequest(
     val inResponseTo: String?,
     val subjectEmail: String,
     val assertionTtlSeconds: Long,
+    // Also the AuthnStatement's SessionIndex; chosen by the caller so it can be remembered for a later logout.
+    val assertionId: String = "_${UUID.randomUUID()}",
+)
+
+/** docs/specs/sign-out-everywhere-SPEC.md: a back-channel LogoutRequest for one SP. */
+data class SamlLogoutRequest(
+    val idpEntityId: String,
+    val destination: String,
+    val nameId: String,
+    val sessionIndex: String?,
 )
 
 /**
@@ -58,7 +69,7 @@ object SamlResponseBuilder {
         val notBefore = now.minusSeconds(60)
         val notOnOrAfter = now.plusSeconds(request.assertionTtlSeconds)
         val responseId = "_${UUID.randomUUID()}"
-        val assertionId = "_${UUID.randomUUID()}"
+        val assertionId = request.assertionId
 
         val response = doc.createElementNS(SAMLP_NS, "samlp:Response")
         // setAttributeNS with the real xmlns namespace URI, not plain
@@ -150,6 +161,40 @@ object SamlResponseBuilder {
 
         signAssertion(assertion, assertionId, insertBeforeSibling = subject, privateKey = privateKey, certificate = certificate)
 
+        return serialize(doc)
+    }
+
+    /**
+     * A signed `<samlp:LogoutRequest>` (SAML 2.0 Core 3.7.1) wrapped in a SOAP 1.1 envelope for the back-channel binding. Same DOM building and
+     * the same JDK XML-DSig signing as the Response above; the signature sits right after `<saml:Issuer>`, as the schema requires.
+     */
+    fun buildSignedLogoutRequestSoap(request: SamlLogoutRequest, privateKey: PrivateKey, certificate: X509Certificate): String {
+        val doc = documentBuilderFactory.newDocumentBuilder().newDocument()
+        val requestId = "_${UUID.randomUUID()}"
+
+        val envelope = doc.createElementNS(SOAP_NS, "soap:Envelope")
+        envelope.setAttributeNS(XMLNS_NS, "xmlns:soap", SOAP_NS)
+        doc.appendChild(envelope)
+        val body = doc.createElementNS(SOAP_NS, "soap:Body")
+        envelope.appendChild(body)
+
+        val logout = doc.createElementNS(SAMLP_NS, "samlp:LogoutRequest")
+        logout.setAttributeNS(XMLNS_NS, "xmlns:samlp", SAMLP_NS)
+        logout.setAttributeNS(XMLNS_NS, "xmlns:saml", SAML_NS)
+        logout.setAttribute("ID", requestId)
+        logout.setIdAttribute("ID", true)
+        logout.setAttribute("Version", "2.0")
+        logout.setAttribute("IssueInstant", instantFormatter.format(Instant.now()))
+        logout.setAttribute("Destination", request.destination)
+        body.appendChild(logout)
+
+        logout.appendChild(textElement(doc, SAML_NS, "saml:Issuer", request.idpEntityId))
+        val nameId = textElement(doc, SAML_NS, "saml:NameID", request.nameId)
+        nameId.setAttribute("Format", "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress")
+        logout.appendChild(nameId)
+        request.sessionIndex?.let { logout.appendChild(textElement(doc, SAMLP_NS, "samlp:SessionIndex", it)) }
+
+        signAssertion(logout, requestId, insertBeforeSibling = nameId, privateKey = privateKey, certificate = certificate)
         return serialize(doc)
     }
 

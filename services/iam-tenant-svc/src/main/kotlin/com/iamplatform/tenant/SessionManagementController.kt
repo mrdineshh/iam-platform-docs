@@ -51,6 +51,7 @@ class SessionManagementController(
     private val identityClient: IdentityClient,
     private val adminAccessGuard: AdminAccessGuard,
     private val auditPublisher: AuditPublisher,
+    private val signOutEverywhereService: SignOutEverywhereService,
 ) {
 
     @GetMapping("/admin/users/{userId}/sessions")
@@ -72,16 +73,15 @@ class SessionManagementController(
         @RequestParam tenantId: UUID,
         @RequestHeader("X-Session-Token") sessionToken: String,
         httpRequest: HttpServletRequest,
-    ): ResponseEntity<RevokedSessionsResponse> {
+    ): ResponseEntity<SignOutEverywhereResponse> {
         adminAccessGuard.requireTenantAdmin(sessionToken, tenantId)
         requireUserInTenant(userId, tenantId)
-        adminAccessGuard.requireCanManage(sessionToken, tenantId, identityClient.findUser(userId)?.role)
+        val user = identityClient.findUser(userId)!!
+        adminAccessGuard.requireCanManage(sessionToken, tenantId, user.role)
         val admin = adminAccessGuard.requireValidSession(sessionToken)
 
-        val count = sessionClient.listForUser(tenantId, userId).size
-        sessionClient.terminateAllForUser(tenantId, userId, "admin-revoked-by-${admin.userId}")
-        audit(tenantId, admin.userId, "session.revoked_by_admin", "targetUser=$userId; allSessions=$count", httpRequest)
-        return ResponseEntity.ok(RevokedSessionsResponse(count))
+        // "Sign out everywhere" (docs/specs/sign-out-everywhere-SPEC.md): IAM sessions, then every app the user signed in to, then Google.
+        return ResponseEntity.ok(signOutEverywhereService.signOut(tenantId, user, admin.userId, httpRequest.remoteAddr))
     }
 
     @DeleteMapping("/admin/users/{userId}/sessions/{sessionId}")

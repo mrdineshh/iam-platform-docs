@@ -37,7 +37,7 @@ class OidcServiceTest {
     private val auditPublisher = mock<AuditPublisher>()
     private val properties = OidcProperties(issuer = "http://localhost:8090", accessTokenTtl = Duration.ofMinutes(10), idTokenTtl = Duration.ofMinutes(10))
 
-    private val service = OidcService(tenantClient, sessionClient, identityClient, codeStore, linkStore, tokenService, auditPublisher, properties)
+    private val service = OidcService(tenantClient, sessionClient, identityClient, codeStore, linkStore, tokenService, auditPublisher, properties, mock())
 
     private val clientId = UUID.randomUUID()
     private val tenantId = UUID.randomUUID()
@@ -95,7 +95,7 @@ class OidcServiceTest {
     @Test
     fun `buildLoginRedirect substitutes a real subdomain host when configured`() {
         val subdomainProperties = properties.copy(loginPortalBaseUrl = "https://{subdomain}.login.platform.com")
-        val subdomainService = OidcService(tenantClient, sessionClient, identityClient, codeStore, linkStore, tokenService, auditPublisher, subdomainProperties)
+        val subdomainService = OidcService(tenantClient, sessionClient, identityClient, codeStore, linkStore, tokenService, auditPublisher, subdomainProperties, mock())
         whenever(tenantClient.findClient(clientId)).thenReturn(remoteClient())
         whenever(tenantClient.findTenant(tenantId)).thenReturn(remoteTenant("acme"))
 

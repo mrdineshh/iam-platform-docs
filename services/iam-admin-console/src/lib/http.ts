@@ -3,6 +3,12 @@
 // an explicit timeout per call and a single typed error shape, same
 // reasoning as that module.
 
+import { clearSession } from "./session";
+import { loginPath } from "./lastTenant";
+
+// The platform ended this session because the person is no longer on an allowed network (docs/specs/continuous-network-check-SPEC.md).
+export const SESSION_NETWORK_DENIED = "SESSION_NETWORK_DENIED";
+
 export class UpstreamError extends Error {
   constructor(
     public readonly status: number,
@@ -46,6 +52,11 @@ async function request<T>(
 
     if (!res.ok) {
       const errorBody = await safeParseError(res);
+      // Signed out by the network rules: every page would fail from here on, so leave for the sign-in page, which says why.
+      if (opts.sessionToken && res.status === 401 && errorBody.errorCode === SESSION_NETWORK_DENIED) {
+        clearSession();
+        window.location.assign(loginPath("network"));
+      }
       throw new UpstreamError(res.status, errorBody.message ?? `${method} ${url} failed with ${res.status}`, errorBody.errorCode);
     }
     return (await res.json()) as T;

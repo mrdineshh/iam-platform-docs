@@ -123,6 +123,9 @@ class GoogleWorkspaceDirectoryClient {
         // request, same reasoning as the other added scopes above: a missing grant here must never
         // affect account creation itself, only the license step that follows it.
         private const val LICENSING_SCOPE = "https://www.googleapis.com/auth/apps.licensing"
+        // Signing a user out of every Google session (docs/specs/sign-out-everywhere-SPEC.md). Own isolated token, same reasoning as above:
+        // a missing grant only breaks Google sign-out.
+        const val SECURITY_SCOPE = "https://www.googleapis.com/auth/admin.directory.user.security"
     }
 
     /**
@@ -254,6 +257,32 @@ class GoogleWorkspaceDirectoryClient {
             throw GoogleProvisioningException("Google Workspace password change failed: ${ex.statusCode.value()} ${ex.statusText}")
         } catch (ex: Exception) {
             throw GoogleProvisioningException("Google Workspace password change failed")
+        }
+    }
+
+    /**
+     * Signs the user out of all their Google web and device sessions (Directory API users.signOut). Returns false when Google has no such
+     * user. Needs SECURITY_SCOPE in the customer's domain-wide delegation; a refused token says so in the message.
+     */
+    fun signOut(adminEmail: String, key: GoogleServiceAccountKey, primaryEmail: String): Boolean {
+        val accessToken = try {
+            fetchAccessToken(adminEmail, key, SECURITY_SCOPE)
+        } catch (ex: org.springframework.web.client.HttpClientErrorException) {
+            throw GoogleProvisioningException("Google refused the sign-out permission. Add the scope $SECURITY_SCOPE to the service account's domain-wide delegation.")
+        }
+        try {
+            directoryClient.post()
+                .uri("/admin/directory/v1/users/{email}/signOut", primaryEmail)
+                .header("Authorization", "Bearer $accessToken")
+                .retrieve()
+                .toBodilessEntity()
+            return true
+        } catch (ex: org.springframework.web.client.HttpClientErrorException.NotFound) {
+            return false
+        } catch (ex: org.springframework.web.client.HttpClientErrorException) {
+            throw GoogleProvisioningException("Google Workspace sign-out failed: ${ex.statusCode.value()} ${ex.statusText}")
+        } catch (ex: Exception) {
+            throw GoogleProvisioningException("Google Workspace sign-out failed")
         }
     }
 

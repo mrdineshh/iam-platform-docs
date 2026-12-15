@@ -45,6 +45,10 @@ Tested on a real Windows 11 laptop against the live platform unless marked other
   1014 removed, 1015 setting ignored (signature did not verify). A lower-assurance domain control (spec 8.2), not Entra tenant
   restrictions. Versions 0.3.4 blocked whenever allowed domains were set; 0.3.5 decides only centrally. Edge's own sign-in dialog is a
   browser-owned window the URL list does not filter; the profile sign-in restriction decides there.
+- **Network change report** (next release after 0.3.7; docs/specs/device-network-check-SPEC.md): every 10 seconds the agent reads the laptop's local network
+  address (no packet is sent). When it changes (Wi-Fi switch, hotspot, VPN) it sends a heartbeat within about 13 seconds, and retries every 10 seconds up to five
+  times while the new network is not usable yet. The platform reads the laptop's public IP from that request and, when the organization switched the network rule
+  on, signs the owner out if the rules do not allow that network. Two networks with the same private address are not told apart (the normal heartbeat then applies).
 - **Tamper detection** of the agent's own program and config: DEGRADED health plus a CRITICAL event until restored.
 - **Windows Event Log**: Application log, source `IamEndpointAgent` (1000 started, 1001 tamper detected, 1002 tamper
   cleared, 1003 policy rejected, 1004 clock moved back, 1005 posture failure, 1006 stopped, 1010/1011 browser policy,

@@ -64,7 +64,7 @@ class EnforcementService(
             throw EnforcementDeniedException("user no longer exists or is suspended")
         }
 
-        requireDeviceTrustIfClaimed(session, token, request.sourceIp)
+        if (request.checkDevice) requireDeviceTrustIfClaimed(session, token, request.sourceIp)
 
         // Section 4.6: never fail open. An unresolved location is
         // high-risk/unknown, not a free pass -- same rule iam-auth-svc
@@ -76,7 +76,7 @@ class EnforcementService(
             throw EnforcementDeniedException("location could not be verified")
         }
 
-        val decision = policyCache.get(session.tenantId, session.userId, country) ?: evaluateAndCache(session, request.sourceIp, country, user)
+        val decision = policyCache.get(session.tenantId, session.userId, country, request.sourceIp) ?: evaluateAndCache(session, request.sourceIp, country, user)
 
         if (!decision.allowed) {
             sessionClient.terminate(token, reason = decision.reason ?: "policy violation")
@@ -123,7 +123,7 @@ class EnforcementService(
                 audit(session, sourceIp, "policy could not be evaluated", terminate = false)
                 throw EnforcementDeniedException("policy could not be evaluated")
             }
-        policyCache.put(session.tenantId, session.userId, country, evaluated)
+        policyCache.put(session.tenantId, session.userId, country, sourceIp, evaluated)
         return evaluated
     }
 
@@ -170,13 +170,13 @@ class EnforcementService(
             return GatewayCheckResult(allowed = false, reason = "location could not be verified")
         }
 
-        val decision = policyCache.get(tenantId, userId, country) ?: run {
+        val decision = policyCache.get(tenantId, userId, country, sourceIp) ?: run {
             val evaluated = orNull { policyClient.evaluate(tenantId, userId, country, sourceIp, user.groupId, user.ipGroupIds) }
             if (evaluated == null) {
                 auditGateway(tenantId, userId, sourceIp, country, "policy could not be evaluated", terminate = false)
                 return GatewayCheckResult(allowed = false, reason = "policy could not be evaluated", country = country)
             }
-            policyCache.put(tenantId, userId, country, evaluated)
+            policyCache.put(tenantId, userId, country, sourceIp, evaluated)
             evaluated
         }
 

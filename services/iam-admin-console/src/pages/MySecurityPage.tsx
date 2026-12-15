@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { loginPath } from "@/lib/lastTenant";
 import QRCode from "qrcode";
 import { enrollMy2fa, verifyMy2fa } from "@/lib/device";
 import { listMySessions, revokeMyOtherSessions, revokeMySession, type SessionSummary } from "@/lib/sessions";
@@ -98,7 +99,7 @@ export function MySecurityPage() {
       await revokeMySession(s.sessionId, session.token);
       if (s.current) {
         clearSession();
-        window.location.assign("/login");
+        window.location.assign(loginPath());
         return;
       }
       toast.success("Session signed out.");

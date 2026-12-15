@@ -46,6 +46,10 @@ class OidcClientEntity(
     @Column(name = "launch_url")
     var launchUrl: String? = null,
 
+    // OpenID Connect Back-Channel Logout URI (docs/specs/sign-out-everywhere-SPEC.md). Null: the app cannot be signed out remotely.
+    @Column(name = "backchannel_logout_uri")
+    var logoutUrl: String? = null,
+
     // Device-bound sign-in: when true, only a session from an approved, compliant enrolled laptop may open this app.
     @Column(name = "require_trusted_device", nullable = false)
     var requireTrustedDevice: Boolean = false,

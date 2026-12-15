@@ -33,12 +33,26 @@ export function revokeUserSession(tenantId: string, userId: string, sessionId: s
   );
 }
 
+// One line of the "Sign out everywhere" result (docs/specs/sign-out-everywhere-SPEC.md).
+export interface SignOutTarget {
+  name: string;
+  kind: "IAM" | "GOOGLE" | "OIDC" | "SAML" | "APPS" | string;
+  outcome: "SIGNED_OUT" | "FAILED" | "NOT_SUPPORTED" | "SKIPPED";
+  detail?: string | null;
+}
+
+export interface SignOutEverywhereResult {
+  revoked: number;
+  targets?: SignOutTarget[];
+}
+
+// Ends every IAM session, then sends a logout to each app the person signed in to, and signs them out of Google Workspace.
 export function revokeAllUserSessions(
   tenantId: string,
   userId: string,
   sessionToken: string,
-): Promise<{ revoked: number }> {
-  return http.delete<{ revoked: number }>(
+): Promise<SignOutEverywhereResult> {
+  return http.delete<SignOutEverywhereResult>(
     `${base()}/api/v1/admin/users/${userId}/sessions?tenantId=${encodeURIComponent(tenantId)}`,
     { sessionToken },
   );

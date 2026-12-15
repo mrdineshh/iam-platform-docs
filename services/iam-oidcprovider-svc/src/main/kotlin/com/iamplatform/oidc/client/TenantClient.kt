@@ -17,6 +17,8 @@ data class RemoteOidcClient(
     val name: String,
     val redirectUris: List<String>,
     val createdAt: Instant,
+    // OpenID Connect back-channel logout URI (docs/specs/sign-out-everywhere-SPEC.md); null when the app has none.
+    val logoutUrl: String? = null,
 )
 
 data class RemoteSamlSp(
@@ -26,6 +28,8 @@ data class RemoteSamlSp(
     val spEntityId: String,
     val acsUrl: String,
     val createdAt: Instant,
+    // SAML single logout URL, SOAP binding (docs/specs/sign-out-everywhere-SPEC.md); null when the app has none.
+    val logoutUrl: String? = null,
 )
 
 data class VerifyClientSecretRequest(val clientSecret: String)

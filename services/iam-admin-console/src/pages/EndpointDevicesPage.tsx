@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
-  agentOlderThan, approveDevice, ALLOWED_DOMAINS_MIN_AGENT, BROWSER_CONTROLS_MIN_AGENT, decommissionDevice, getBrowserControls, getLoginRule, grantComplianceException, listDeviceEvents, removeComplianceException, setBrowserControls, setLoginRule, listDevices, rejectDevice, revokeDevice, suspendDevice, type DeviceEvent, type DeviceSummary, type PostureSignals,
+  agentOlderThan, approveDevice, ALLOWED_DOMAINS_MIN_AGENT, BROWSER_CONTROLS_MIN_AGENT, decommissionDevice, getBrowserControls, getLoginRule, getNetworkRule, grantComplianceException, listDeviceEvents, removeComplianceException, setBrowserControls, setLoginRule, setNetworkRule, listDevices, rejectDevice, revokeDevice, suspendDevice, type DeviceEvent, type DeviceSummary, type PostureSignals,
 } from "@/lib/devices";
 import { listTenantUsers, type AdminUserListEntry } from "@/lib/impersonate";
 import { loadSession } from "@/lib/session";
@@ -34,6 +34,8 @@ export function EndpointDevicesPage() {
   const [exceptionFor, setExceptionFor] = useState<DeviceSummary | null>(null);
   const [loginRule, setLoginRuleState] = useState<boolean | null>(null);
   const [savingRule, setSavingRule] = useState(false);
+  const [networkRule, setNetworkRuleState] = useState<boolean | null>(null);
+  const [savingNetwork, setSavingNetwork] = useState(false);
   const [browserBlock, setBrowserBlock] = useState<boolean | null>(null);
   const [savingBlock, setSavingBlock] = useState(false);
 
@@ -41,13 +43,15 @@ export function EndpointDevicesPage() {
     setLoading(true);
     setError(null);
     try {
-      const [deviceList, userList, rule, block] = await Promise.all([
+      const [deviceList, userList, rule, block, network] = await Promise.all([
         listDevices(session.tenantId, session.token),
         listTenantUsers(session.tenantId, session.token),
         getLoginRule(session.tenantId, session.token),
         getBrowserControls(session.tenantId, session.token),
+        getNetworkRule(session.tenantId, session.token),
       ]);
       setLoginRuleState(rule);
+      setNetworkRuleState(network);
       setBrowserBlock(block);
       setAllDevices(deviceList);
       setUsers(Object.fromEntries(userList.map((u) => [u.id, u])));
@@ -251,6 +255,39 @@ export function EndpointDevicesPage() {
     }
   }
 
+  async function handleToggleNetworkRule(next: boolean) {
+    const reason = await (next
+      ? confirm({
+          title: "Sign people out when their laptop leaves an allowed network?",
+          message: (
+            <>
+              When a laptop with the agent reports a network that its owner's sign-in rules do not allow (for example, outside the office IP
+              list), the owner is signed out of the platform, of connected apps that support remote logout, and of Google Workspace (Gmail,
+              Drive and the rest). They sign in again from an allowed network. A check that cannot be made signs nobody out. Only laptops
+              with the agent are covered, and Google sign-out needs the extra permission in your Google admin console.
+            </>
+          ),
+          confirmLabel: "Turn on",
+          danger: true,
+        })
+      : confirm({
+          title: "Stop signing people out when their laptop changes network?",
+          message: <>Laptops are no longer checked against the network rules after sign-in. Sign-in itself still follows the rules.</>,
+          confirmLabel: "Turn off",
+        }));
+    if (reason === null) return;
+    setSavingNetwork(true);
+    try {
+      await setNetworkRule(session.tenantId, next, reason, session.token);
+      setNetworkRuleState(next);
+      toast.success(next ? "Laptops are now checked against the network rules." : "Laptops are no longer checked against the network rules.");
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSavingNetwork(false);
+    }
+  }
+
   async function handleGrantException(device: DeviceSummary, days: number, reason: string) {
     setActingOn(device.id);
     try {
@@ -373,6 +410,27 @@ export function EndpointDevicesPage() {
       )}
 
       <AllowedDomainsCard olderAgents={laptopsOnOlderAgents(ALLOWED_DOMAINS_MIN_AGENT)} />
+
+      {networkRule !== null && (
+        <div className="table-card" style={{ padding: "14px 18px", marginBottom: 14 }}>
+          <label className="checkbox-field">
+            <input
+              type="checkbox"
+              checked={networkRule}
+              disabled={savingNetwork}
+              onChange={(e) => void handleToggleNetworkRule(e.target.checked)}
+            />
+            <strong>Sign people out when their laptop leaves an allowed network</strong>
+            {networkRule && <StatusBadge tone="warning">On</StatusBadge>}
+          </label>
+          <p className="posture-panel__muted" style={{ margin: "6px 0 0" }}>
+            Uses each person's sign-in network rules (organization, OU and user IP lists). When their laptop reports a network the rules
+            do not allow, they are signed out of the platform, connected apps and Google Workspace within about a minute (the agent reports
+            a network change at once, the platform at the latest at the next heartbeat). Needs the agent on the laptop; a person's phone
+            is not covered. Off by default.
+          </p>
+        </div>
+      )}
 
       {loginRule !== null && (
         <div className="table-card" style={{ padding: "14px 18px", marginBottom: 14 }}>
@@ -557,7 +615,7 @@ const FLEET_CARDS: { key: FleetFilter; label: string; tone: "neutral" | "success
   { key: "OFFLINE", label: "Offline", tone: "danger" },
 ];
 
-/** An agent that has not reported for this long is shown as Offline (the default heartbeat is 5 minutes). */
+/** An agent that has not reported for this long is shown as Offline (the heartbeat is every minute). */
 const OFFLINE_AFTER_MS = 15 * 60 * 1000;
 
 function isOffline(d: DeviceSummary, now: number): boolean {

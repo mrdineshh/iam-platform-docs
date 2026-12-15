@@ -2742,3 +2742,24 @@ any login work itself.
   (`tenant.user.role_changed`). Super admins are never locked out by failed attempts. "Admin activity" page in the console (view only) reads admin events from audit-svc through a
   new internal-only endpoint. Identity V10 made the first admin of each organization super admin (admin@econz.net, admin@grtjewels.com). Also fixed: OIDC client creation
   had no admin check. Rollback: tag `stable-before-super-admin`, tagged images, Cloud SQL backup "before super-admin (2026-12-08)", undo `docs/rollback/identity-V10-undo.sql`.
+- **2026-12-08 -- Sign out everywhere: IAM, OIDC apps, SAML apps and Google Workspace in one admin action. Tier 3 (owner-approved, all four parts chosen).** Spec
+  `docs/specs/sign-out-everywhere-SPEC.md`. IAM sessions are ended first and always; then iam-oidcprovider-svc sends an OpenID Connect back-channel `logout_token` or a signed
+  SAML SOAP `LogoutRequest` (NameID + the SessionIndex we issued) to every app the user signed in to in the last 30 days (remembered in Valkey `sso:apps:{userId}`), and
+  tenant-svc calls Google's `users.signOut` (new isolated scope `admin.directory.user.security`). Each target is reported (signed out / failed / not supported / skipped) and audited.
+  Logout URLs are per app (tenant V19: `oidc_clients.backchannel_logout_uri`, `saml_sps.slo_url`), super admin only, https only; sending refuses hosts that resolve to private,
+  loopback or link-local addresses, follows no redirects, 5 s timeout, no mTLS client certificate. Undo `docs/rollback/tenant-V19-undo.sql`.
+- **2026-12-14 -- Network rules re-checked on every console and portal request, not only at sign-in (AP-2 / FR-4.4). Tier 3 (owner-approved).** Spec
+  `docs/specs/continuous-network-check-SPEC.md`. From GRT's question about reaching the IAM portal only from the office network. iam-tenant-svc and iam-policy-svc
+  check each browser request (session + `X-Forwarded-For`) through iam-enforcement-svc's existing `POST /api/v1/enforce` (new optional `checkDevice`, false
+  here); the login portal checks before the launchpad and before reusing the sign-in cookie for OIDC/SAML SSO. A refusal by policy ends the session (audited
+  `enforcement.violation`); the console signs out and says why. Never fails open (503 when the check cannot be made). "Allowed" is remembered 30 s per session
+  and IP; the PEP's own policy-decision cache key now includes the IP. Relies on the service ports being closed to the internet (OQ-62).
+- **2026-12-14 -- Enrolled laptops are checked against the owner's network rules; leaving an allowed network signs the owner out everywhere (FR-4.4, AP-2). Tier 3 (owner-approved).**
+  Spec `docs/specs/device-network-check-SPEC.md`. From GRT: use only from the office network, including Gmail, which runs on Google's own session and never asks the IAM
+  again. Per-organization switch (tenant V20 `tenant_device_network_rule`, off by default, super admin, audited with reason). tenant-svc records each heartbeat's public IP
+  from the proxy's `X-Forwarded-For` (never agent-supplied); when it differs from the last conclusively checked one, it asks the PEP (`POST /internal/network-check`, internal
+  only, new `InternalOnlyFilter` in iam-enforcement-svc) and on a policy refusal runs the "sign out everywhere" step (IAM, apps with a logout URL, Google `users.signOut`) as
+  the system actor (`session.signed_out_network`, `device.network_violation`). An inconclusive check signs nobody out and is retried at the next heartbeat. Agent
+  (agent-core `network_watch`): reads the local outbound address every 10 s (UDP connect, no packet) and on a change sends a heartbeat within about 13 s, retrying every 10 s
+  up to 5 times while the new network is not usable yet. Works with already-installed agents at their normal heartbeat, which is now every 60 seconds instead of 5 minutes (server-side constant in the signed policy; the policy stays valid 15 minutes). Rollback: tag `stable-before-device-network-check`,
+  tagged images, Cloud SQL backup, undo `docs/rollback/tenant-V20-undo.sql`.

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -55,7 +56,7 @@ class EnforcementServiceTest {
         whenever(sessionClient.validate("tok")).thenReturn(session)
         whenever(identityClient.findUser(userId)).thenReturn(RemoteUser(userId, tenantId, RemoteUserStatus.ACTIVE, main, listOf(chennai, bangalore)))
         whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
-        whenever(policyCache.get(tenantId, userId, "US")).thenReturn(null)
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("US"), any())).thenReturn(null)
         whenever(policyClient.evaluate(tenantId, userId, "US", "8.8.8.8", main, listOf(chennai, bangalore)))
             .thenReturn(EvaluateResponse(allowed = true))
 
@@ -65,11 +66,26 @@ class EnforcementServiceTest {
     }
 
     @Test
+    fun `the remembered policy decision is per IP, so a new network within the same country is evaluated again`() {
+        whenever(sessionClient.validate("tok")).thenReturn(session)
+        stubActiveUser()
+        whenever(geoClient.resolve("8.8.4.4")).thenReturn(GeoResolution("8.8.4.4", resolved = true, country = "US"))
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("US"), any())).thenReturn(null)
+        whenever(policyClient.evaluate(eq(tenantId), eq(userId), eq("US"), eq("8.8.4.4"), anyOrNull(), any()))
+            .thenReturn(EvaluateResponse(allowed = true))
+
+        service.enforce("tok", EnforceRequest("8.8.4.4"))
+
+        verify(policyCache).get(tenantId, userId, "US", "8.8.4.4")
+        verify(policyCache).put(eq(tenantId), eq(userId), eq("US"), eq("8.8.4.4"), any())
+    }
+
+    @Test
     fun `the gateway check sends the user's groups too`() {
         val main = UUID.randomUUID(); val chennai = UUID.randomUUID()
         whenever(identityClient.findUser(userId)).thenReturn(RemoteUser(userId, tenantId, RemoteUserStatus.ACTIVE, main, listOf(chennai)))
         whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
-        whenever(policyCache.get(tenantId, userId, "US")).thenReturn(null)
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("US"), any())).thenReturn(null)
         whenever(policyClient.evaluate(tenantId, userId, "US", "8.8.8.8", main, listOf(chennai)))
             .thenReturn(EvaluateResponse(allowed = false, reason = "source IP is not in allowedCidrs", policyScopeApplied = "OU"))
 
@@ -119,7 +135,7 @@ class EnforcementServiceTest {
         whenever(sessionClient.validate("tok")).thenReturn(session)
         stubActiveUser()
         whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
-        whenever(policyCache.get(tenantId, userId, "US")).thenReturn(null)
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("US"), any())).thenReturn(null)
         whenever(policyClient.evaluate(tenantId, userId, "US", "8.8.8.8")).thenThrow(
             CallNotPermittedException.createCallNotPermittedException(
                 io.github.resilience4j.circuitbreaker.CircuitBreaker.ofDefaults("policy-svc"),
@@ -137,7 +153,7 @@ class EnforcementServiceTest {
         whenever(sessionClient.validate("tok")).thenReturn(session)
         stubActiveUser()
         whenever(geoClient.resolve("1.2.3.4")).thenReturn(GeoResolution("1.2.3.4", resolved = true, country = "KP"))
-        whenever(policyCache.get(tenantId, userId, "KP")).thenReturn(null)
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("KP"), any())).thenReturn(null)
         whenever(policyClient.evaluate(tenantId, userId, "KP", "1.2.3.4"))
             .thenReturn(EvaluateResponse(allowed = false, reason = "country 'KP' is in blockedCountries", policyScopeApplied = "TENANT"))
 
@@ -155,7 +171,7 @@ class EnforcementServiceTest {
         whenever(sessionClient.validate("tok")).thenReturn(session)
         stubActiveUser()
         whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
-        whenever(policyCache.get(tenantId, userId, "US")).thenReturn(null)
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("US"), any())).thenReturn(null)
         whenever(policyClient.evaluate(tenantId, userId, "US", "8.8.8.8")).thenReturn(EvaluateResponse(allowed = true))
 
         val result = service.enforce("tok", EnforceRequest("8.8.8.8"))
@@ -171,7 +187,7 @@ class EnforcementServiceTest {
         whenever(sessionClient.validate("tok")).thenReturn(session)
         stubActiveUser()
         whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
-        whenever(policyCache.get(tenantId, userId, "US")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("US"), any())).thenReturn(EvaluateResponse(allowed = true))
 
         service.enforce("tok", EnforceRequest("8.8.8.8"))
 
@@ -183,13 +199,13 @@ class EnforcementServiceTest {
         whenever(sessionClient.validate("tok")).thenReturn(session)
         stubActiveUser()
         whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
-        whenever(policyCache.get(tenantId, userId, "US")).thenReturn(null)
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("US"), any())).thenReturn(null)
         val evaluated = EvaluateResponse(allowed = true)
         whenever(policyClient.evaluate(tenantId, userId, "US", "8.8.8.8")).thenReturn(evaluated)
 
         service.enforce("tok", EnforceRequest("8.8.8.8"))
 
-        verify(policyCache).put(tenantId, userId, "US", evaluated)
+        verify(policyCache).put(tenantId, userId, "US", "8.8.8.8", evaluated)
     }
 
     // ---- Device trust (Endpoint Device Trust spec Section 4.2) ----
@@ -199,7 +215,7 @@ class EnforcementServiceTest {
         whenever(sessionClient.validate("tok")).thenReturn(session) // deviceId is null
         stubActiveUser()
         whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
-        whenever(policyCache.get(tenantId, userId, "US")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("US"), any())).thenReturn(EvaluateResponse(allowed = true))
 
         service.enforce("tok", EnforceRequest("8.8.8.8"))
 
@@ -215,7 +231,7 @@ class EnforcementServiceTest {
         whenever(deviceTrustClient.findDeviceTrustStatus(tenantId, deviceId))
             .thenReturn(RemoteDeviceTrustStatus(deviceId, tenantId, "APPROVED"))
         whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
-        whenever(policyCache.get(tenantId, userId, "US")).thenReturn(EvaluateResponse(allowed = true))
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("US"), any())).thenReturn(EvaluateResponse(allowed = true))
 
         val result = service.enforce("tok", EnforceRequest("8.8.8.8"))
 
@@ -237,6 +253,21 @@ class EnforcementServiceTest {
         assertEquals("device is revoked, not approved", ex.message)
         verify(sessionClient).terminate("tok", "device is revoked, not approved")
         verify(geoClient, never()).resolve(any())
+    }
+
+    @Test
+    fun `the console and portal check skips the laptop check but still applies the network rules`() {
+        val deviceId = UUID.randomUUID()
+        whenever(sessionClient.validate("tok")).thenReturn(session.copy(deviceId = deviceId.toString()))
+        stubActiveUser()
+        whenever(geoClient.resolve("8.8.8.8")).thenReturn(GeoResolution("8.8.8.8", resolved = true, country = "US"))
+        whenever(policyCache.get(eq(tenantId), eq(userId), eq("US"), any()))
+            .thenReturn(EvaluateResponse(allowed = false, reason = "source IP is not in allowedCidrs"))
+
+        assertThrows<EnforcementDeniedException> { service.enforce("tok", EnforceRequest("8.8.8.8", checkDevice = false)) }
+
+        verify(deviceTrustClient, never()).findDeviceTrustStatus(any(), any())
+        verify(sessionClient).terminate("tok", "source IP is not in allowedCidrs")
     }
 
     @Test

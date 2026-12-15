@@ -19,7 +19,14 @@ data class TerminateAccessTokenResponse(val terminated: Boolean)
 @RestController
 class InternalController(
     private val oidcService: OidcService,
+    private val logoutService: LogoutService,
 ) {
+    // docs/specs/sign-out-everywhere-SPEC.md: called by iam-tenant-svc when an admin signs a user out everywhere. Sends a logout to every app
+    // the user signed in to and reports each result. Internal only (the proxy refuses /internal/ paths).
+    @PostMapping("/internal/logout/user")
+    fun logoutUser(@RequestBody request: LogoutUserRequest): ResponseEntity<LogoutUserResponse> =
+        ResponseEntity.ok(logoutService.logoutUser(request))
+
     @PostMapping("/internal/access-tokens/terminate")
     fun terminate(@RequestBody request: TerminateAccessTokenRequest): ResponseEntity<TerminateAccessTokenResponse> {
         val terminated = oidcService.terminateByAccessToken(request.accessToken, request.reason)

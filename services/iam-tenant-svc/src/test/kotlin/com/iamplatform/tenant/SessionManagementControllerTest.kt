@@ -26,7 +26,8 @@ class SessionManagementControllerTest {
     private val adminAccessGuard = mock<AdminAccessGuard>()
     private val auditPublisher = mock<AuditPublisher>()
     private val httpRequest = mock<HttpServletRequest>()
-    private val controller = SessionManagementController(sessionClient, identityClient, adminAccessGuard, auditPublisher)
+    private val signOutEverywhere = SignOutEverywhereService(sessionClient, mock<OidcProviderClient>(), mock<GoogleWorkspaceConfigService>(), mock<GoogleWorkspaceDirectoryClient>(), auditPublisher)
+    private val controller = SessionManagementController(sessionClient, identityClient, adminAccessGuard, auditPublisher, signOutEverywhere)
 
     private val tenantId = UUID.randomUUID()
     private val adminId = UUID.randomUUID()
@@ -72,7 +73,7 @@ class SessionManagementControllerTest {
         verify(sessionClient).terminateAllForUser(eq(tenantId), eq(targetId), eq("admin-revoked-by-$adminId"))
         val captor = argumentCaptor<AuditEvent>()
         verify(auditPublisher).publish(captor.capture())
-        assertEquals("session.revoked_by_admin", captor.firstValue.action)
+        assertEquals("session.signed_out_everywhere", captor.firstValue.action)
         assertEquals(ActorType.ADMIN, captor.firstValue.actorType)
         assertEquals(adminId.toString(), captor.firstValue.actorId)
     }

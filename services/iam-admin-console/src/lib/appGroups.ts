@@ -56,6 +56,22 @@ export async function setAllowPendingDevice(kind: AppKind, appId: string, tenant
  * Changes where an app's launchpad tile goes (iam-tenant-svc, `PUT /{id}/launch-url`). Null removes it. `{email}` is allowed and replaced with the
  * signed-in person's email when the tile is opened. The reason is kept in the audit log.
  */
+// Where the app accepts a server-to-server logout (docs/specs/sign-out-everywhere-SPEC.md). Super admin only; the reason is audited.
+export async function setAppLogoutUrl(
+  kind: AppKind,
+  tenantId: string,
+  appId: string,
+  logoutUrl: string | null,
+  reason: string,
+  sessionToken: string,
+): Promise<{ logoutUrl: string | null }> {
+  return http.put<{ logoutUrl: string | null }>(
+    `${config.tenantSvcUrl}/api/v1/${kind}/${appId}/logout-url?tenantId=${encodeURIComponent(tenantId)}`,
+    { logoutUrl, reason },
+    { sessionToken },
+  );
+}
+
 export async function setAppLaunchUrl(
   kind: AppKind,
   tenantId: string,

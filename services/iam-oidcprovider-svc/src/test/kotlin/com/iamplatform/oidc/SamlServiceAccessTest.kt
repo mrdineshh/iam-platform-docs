@@ -30,7 +30,7 @@ class SamlServiceAccessTest {
     private val auditPublisher = mock<AuditPublisher>()
     private val service = SamlService(
         tenantClient, sessionClient, identityClient, requestStore, signingKeyProvider, auditPublisher,
-        OidcProperties(issuer = "http://localhost:8090"), SamlProperties(),
+        OidcProperties(issuer = "http://localhost:8090"), SamlProperties(), mock(),
     )
 
     private val tenantId = UUID.randomUUID()

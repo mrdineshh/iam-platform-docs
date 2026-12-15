@@ -29,17 +29,19 @@ class PolicyDecisionCache(
     private val objectMapper: ObjectMapper,
     private val properties: EnforcementProperties,
 ) {
-    fun get(tenantId: UUID, userId: UUID, country: String): EvaluateResponse? =
-        redis.opsForValue().get(key(tenantId, userId, country))
+    fun get(tenantId: UUID, userId: UUID, country: String, sourceIp: String): EvaluateResponse? =
+        redis.opsForValue().get(key(tenantId, userId, country, sourceIp))
             ?.let { objectMapper.readValue(it, EvaluateResponse::class.java) }
 
-    fun put(tenantId: UUID, userId: UUID, country: String, decision: EvaluateResponse) {
+    fun put(tenantId: UUID, userId: UUID, country: String, sourceIp: String, decision: EvaluateResponse) {
         redis.opsForValue().set(
-            key(tenantId, userId, country),
+            key(tenantId, userId, country, sourceIp),
             objectMapper.writeValueAsString(decision),
             Duration.ofSeconds(properties.policyCacheTtlSeconds),
         )
     }
 
-    private fun key(tenantId: UUID, userId: UUID, country: String) = "policy-cache:$tenantId:$userId:$country"
+    // The IP is part of the key (docs/specs/continuous-network-check-SPEC.md): IP rules depend on it, so a decision for one address must never
+    // answer for another in the same country.
+    private fun key(tenantId: UUID, userId: UUID, country: String, sourceIp: String) = "policy-cache:$tenantId:$userId:$country:$sourceIp"
 }

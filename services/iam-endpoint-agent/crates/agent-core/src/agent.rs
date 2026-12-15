@@ -211,6 +211,8 @@ impl Agent {
             Some(controller) => engine.with_browser_block(controller.clone()),
             None => engine,
         };
+        // A change of the laptop's network is reported at once (docs/specs/device-network-check-SPEC.md).
+        let engine = engine.with_network_probe(std::sync::Arc::new(crate::network_watch::local_outbound_address));
 
         tracing::info!(%device_id, "agent running");
 

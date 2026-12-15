@@ -16,6 +16,8 @@ import java.util.UUID
 
 class InvalidTokenException(message: String) : RuntimeException(message)
 
+const val BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
+
 @Component
 class TokenService(
     private val signingKeyProvider: OidcSigningKeyProvider,
@@ -45,6 +47,33 @@ class TokenService(
             .expirationTime(Date.from(Instant.now().plus(ttl)))
             .build()
         return sign(claims)
+    }
+
+    /**
+     * OpenID Connect Back-Channel Logout 1.0, section 2.4: a signed JWT naming the user (`sub`) for one client (`aud`), with the back-channel
+     * logout event and a unique `jti`; it must never carry a `nonce`. Short-lived: the app is expected to act on it at once.
+     */
+    fun issueLogoutToken(issuer: String, clientId: UUID, subject: UUID, tenantId: UUID): String {
+        val now = Instant.now()
+        val claims = JWTClaimsSet.Builder()
+            .issuer(issuer)
+            .subject(subject.toString())
+            .audience(clientId.toString())
+            .claim("tenant_id", tenantId.toString())
+            .issueTime(Date.from(now))
+            .expirationTime(Date.from(now.plusSeconds(120)))
+            .jwtID(UUID.randomUUID().toString())
+            .claim("events", mapOf(BACKCHANNEL_LOGOUT_EVENT to emptyMap<String, Any>()))
+            .build()
+        val rsaKey = signingKeyProvider.get()
+        val header = JWSHeader.Builder(JWSAlgorithm.RS256).keyID(rsaKey.keyID).type(com.nimbusds.jose.JOSEObjectType("logout+jwt")).build()
+        val signedJwt = SignedJWT(header, claims)
+        try {
+            signedJwt.sign(RSASSASigner(rsaKey))
+        } catch (ex: JOSEException) {
+            throw IllegalStateException("failed to sign logout token", ex)
+        }
+        return signedJwt.serialize()
     }
 
     /** Throws InvalidTokenException for a bad signature, malformed token, or expiry -- never returns a partial result. */

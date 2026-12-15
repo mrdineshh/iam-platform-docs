@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { loginPath } from "@/lib/lastTenant";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { clearSession, isAdmin, isSuperAdmin, loadImpersonationOriginal, loadSession } from "@/lib/session";
 import { logout } from "@/lib/auth";
@@ -106,7 +107,7 @@ export function Shell({ children }: { children: ReactNode }) {
     const original = loadImpersonationOriginal();
     await Promise.all([session ? logout(session.token) : undefined, original ? logout(original.token) : undefined]);
     clearSession();
-    navigate(reason === "idle" ? "/login?reason=idle" : "/login");
+    navigate(loginPath(reason));
   }
 
   const back = BACK_TARGETS[location.pathname.replace(/\/+$/, "") || "/"];

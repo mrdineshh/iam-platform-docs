@@ -9,6 +9,7 @@
 
 use crate::integrity::{FindingKind, IntegrityMonitor};
 use crate::local_log::LocalEventSink;
+use crate::network_watch::NetworkChangeTracker;
 use crate::api_client::{AgentEvent, ApiError, DevicePolicyResponse, HeartbeatRequest};
 use crate::policy_state::{PolicyCache, RejectReason};
 use crate::browser_block::BrowserBlockController;
@@ -36,6 +37,17 @@ const MAX_INTERVAL: Duration = Duration::from_secs(3600);
 const DEFAULT_POSTURE_INTERVAL_SECS: i64 = 900;
 const MIN_POSTURE_INTERVAL_SECS: i64 = 60;
 const MAX_POSTURE_INTERVAL_SECS: i64 = 86_400;
+
+/// How often the laptop's local network address is read (docs/specs/device-network-check-SPEC.md). Cheap: no packet is sent.
+const NETWORK_POLL: Duration = Duration::from_secs(10);
+/// After a change the new network gets a moment to settle before the first heartbeat...
+const NETWORK_SETTLE: Duration = Duration::from_secs(3);
+/// ...and while it is not usable yet the heartbeat is retried this quickly, this many times, instead of backing off for minutes.
+const NETWORK_RETRY: Duration = Duration::from_secs(10);
+const NETWORK_RETRIES: u32 = 5;
+
+/// Reads the laptop's current network address; `None` while it has no route. Production: `network_watch::local_outbound_address`.
+pub type NetworkProbe = std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 pub struct SyncConfig {
     pub tenant_id: Uuid,
@@ -86,6 +98,9 @@ pub struct SyncEngine<B: Backend, C: PostureCollector> {
     /// The console-managed allowed email domains (docs/specs/console-allowed-domains-SPEC.md). Without one the block is ignored.
     allowed_domains: Option<AllowedDomainsManager>,
     allowed_domains_invalid_reported: bool,
+    /// When set, a change of the laptop's network address sends a heartbeat at once instead of at the next interval.
+    network_probe: Option<NetworkProbe>,
+    network: NetworkChangeTracker,
 }
 
 impl<B: Backend, C: PostureCollector> SyncEngine<B, C> {
@@ -108,7 +123,22 @@ impl<B: Backend, C: PostureCollector> SyncEngine<B, C> {
             browser_controls_invalid_reported: false,
             allowed_domains: None,
             allowed_domains_invalid_reported: false,
+            network_probe: None,
+            network: NetworkChangeTracker::default(),
         })
+    }
+
+    /// Lets the platform hear about a network change within seconds (docs/specs/device-network-check-SPEC.md).
+    pub fn with_network_probe(mut self, probe: NetworkProbe) -> Self {
+        self.network_probe = Some(probe);
+        self
+    }
+
+    fn network_changed(&mut self) -> bool {
+        match &self.network_probe {
+            Some(probe) => self.network.observe(probe()),
+            None => false,
+        }
     }
 
     /// Mirrors every event the agent raises to the device's own log (Windows Event Log on Windows).
@@ -355,6 +385,9 @@ impl<B: Backend, C: PostureCollector> SyncEngine<B, C> {
 
     /// Runs until `shutdown` fires (or its sender is dropped, which means the process is going away).
     pub async fn run(mut self, mut shutdown: watch::Receiver<bool>) {
+        // The first reading is only the baseline for later changes.
+        self.network_changed();
+        let mut fast_retries_left = 0u32;
         loop {
             if *shutdown.borrow() {
                 break;
@@ -364,14 +397,47 @@ impl<B: Backend, C: PostureCollector> SyncEngine<B, C> {
             // The interval is measured from the START of a pass, so a slow posture collection (several seconds
             // of PowerShell) does not stretch the heartbeat cadence. Never less than 1 s, so an overlong pass
             // cannot turn the loop into a busy spin.
-            let delay = self.next_delay(outcome, rand::random::<f64>()).saturating_sub(started.elapsed()).max(Duration::from_secs(1));
-            tokio::select! {
-                _ = tokio::time::sleep(delay) => {}
-                changed = shutdown.changed() => {
-                    if changed.is_err() || *shutdown.borrow() {
-                        break;
+            let mut delay = self.next_delay(outcome, rand::random::<f64>()).saturating_sub(started.elapsed()).max(Duration::from_secs(1));
+            if outcome == TickOutcome::Synced {
+                fast_retries_left = 0;
+            } else if fast_retries_left > 0 {
+                // Just after a network change the new network may not carry traffic yet: try again soon, a few times.
+                fast_retries_left -= 1;
+                delay = delay.min(NETWORK_RETRY);
+            }
+
+            let sleep = tokio::time::sleep(delay);
+            tokio::pin!(sleep);
+            let mut network_changed = false;
+            loop {
+                tokio::select! {
+                    _ = &mut sleep => break,
+                    _ = tokio::time::sleep(NETWORK_POLL), if self.network_probe.is_some() => {
+                        if self.network_changed() {
+                            network_changed = true;
+                            break;
+                        }
+                    }
+                    changed = shutdown.changed() => {
+                        if changed.is_err() || *shutdown.borrow() {
+                            tracing::info!("sync loop stopped");
+                            return;
+                        }
                     }
                 }
+            }
+            if network_changed {
+                tracing::info!("the laptop's network changed; reporting to the platform");
+                tokio::select! {
+                    _ = tokio::time::sleep(NETWORK_SETTLE) => {}
+                    changed = shutdown.changed() => {
+                        if changed.is_err() || *shutdown.borrow() {
+                            tracing::info!("sync loop stopped");
+                            return;
+                        }
+                    }
+                }
+                fast_retries_left = NETWORK_RETRIES;
             }
         }
         tracing::info!("sync loop stopped");
@@ -1041,6 +1107,51 @@ mod tests {
         backend.serve(f.signed_policy_with_controls(3, T0, 900, true));
         assert_eq!(engine.tick(T0 + 5).await, TickOutcome::Synced);
         assert!(backend.events().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    // ---- Network change (docs/specs/device-network-check-SPEC.md) ----
+
+    #[tokio::test(start_paused = true)]
+    async fn a_network_change_sends_a_heartbeat_within_seconds_then_retries_a_few_times_and_a_quiet_network_sends_nothing_extra() {
+        let (f, backend) = (Fixture::new(), FakeBackend::default());
+        let (engine, dir) = engine(&f, backend.clone());
+        let network = Arc::new(Mutex::new(Some("192.168.1.20".to_string())));
+        let probe = network.clone();
+        let engine = engine.with_network_probe(Arc::new(move || probe.lock().unwrap().clone()));
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(engine.run(shutdown_rx));
+
+        // First pass: one heartbeat. The fake backend has nothing queued, so the normal delay after it is many minutes.
+        tokio::time::sleep(Duration::from_secs(25)).await;
+        assert_eq!(backend.heartbeats().len(), 1, "a quiet network sends nothing extra");
+
+        // The laptop moves to a phone hotspot: reported within seconds, not at the next interval.
+        *network.lock().unwrap() = Some("172.20.10.2".to_string());
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert!(backend.heartbeats().len() >= 2, "the change is reported at once");
+
+        // The new network may not carry traffic yet (every pass fails here): it retries every 10 s, five times, then backs off.
+        tokio::time::sleep(Duration::from_secs(160)).await;
+        assert_eq!(backend.heartbeats().len(), 7, "one first heartbeat, one for the change, five quick retries");
+
+        shutdown_tx.send(true).unwrap();
+        task.await.unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_a_network_probe_the_loop_behaves_exactly_as_before() {
+        let (f, backend) = (Fixture::new(), FakeBackend::default());
+        let (engine, dir) = engine(&f, backend.clone());
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(engine.run(shutdown_rx));
+
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        assert_eq!(backend.heartbeats().len(), 1);
+
+        shutdown_tx.send(true).unwrap();
+        task.await.unwrap();
         std::fs::remove_dir_all(dir).ok();
     }
 }

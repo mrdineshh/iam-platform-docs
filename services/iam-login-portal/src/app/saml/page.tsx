@@ -5,6 +5,7 @@ import { SamlLoginForm } from "./SamlLoginForm";
 import { SplitShell } from "../SplitShell";
 import { SamlAutoPostForm } from "./SamlAutoPostForm";
 import { config } from "@/lib/config";
+import { sessionUsableHere, REAL_IP_HEADER } from "@/lib/networkCheck";
 import { completeSamlAuthorization } from "@/lib/samlClient";
 import { findTenantBySubdomain, resolveTenantSubdomain } from "@/lib/tenant";
 import { isAppAccessDenied } from "@/lib/errorCodes";
@@ -42,7 +43,7 @@ export default async function SamlLoginPage({
   // form instead of doing a server-side redirect (HTTP-POST binding has
   // no redirect equivalent).
   const ssoToken = (await cookies()).get(config.ssoCookieName)?.value;
-  if (ssoToken) {
+  if (ssoToken && (await sessionUsableHere(ssoToken, requestHeaders.get(REAL_IP_HEADER) ?? "", correlationId))) {
     try {
       const completion = await completeSamlAuthorization({ sessionToken: ssoToken, samlRequestId }, correlationId);
       return (

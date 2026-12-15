@@ -87,6 +87,19 @@ class OidcClientController(
         return ResponseEntity.ok(service.setLaunchUrl(id, tenantId, request.launchUrl, actor, request.reason).toResponse())
     }
 
+    // Where to send a logout when an admin signs a user out everywhere (docs/specs/sign-out-everywhere-SPEC.md). Super admin, own organization, audited.
+    @PutMapping("/{id}/logout-url")
+    fun setLogoutUrl(
+        @PathVariable id: UUID,
+        @RequestParam tenantId: UUID,
+        @Valid @RequestBody request: SetLogoutUrlRequest,
+        @RequestHeader("X-Session-Token") sessionToken: String,
+    ): ResponseEntity<OidcClientResponse> {
+        adminAccessGuard.requireSuperAdmin(sessionToken, tenantId, "change an app's logout URL")
+        val actor = adminAccessGuard.requireValidSession(sessionToken).userId.toString()
+        return ResponseEntity.ok(service.setLogoutUrl(id, tenantId, request.logoutUrl, actor, request.reason).toResponse())
+    }
+
     @PutMapping("/{id}/pending-device")
     fun setPendingDevice(
         @PathVariable id: UUID,

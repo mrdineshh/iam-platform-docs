@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { LoginForm } from "../login/LoginForm";
 import { SplitShell } from "../SplitShell";
 import { config } from "@/lib/config";
+import { sessionUsableHere, REAL_IP_HEADER } from "@/lib/networkCheck";
 import { findTenantBySubdomain, resolveTenantSubdomain } from "@/lib/tenant";
 import { rememberedTenant } from "@/lib/rememberedTenant";
 import { brandStyle, safeLogoUrl } from "@/lib/branding";
@@ -38,7 +39,9 @@ export default async function PortalLoginPage({
   // Server Component can't modify cookies itself).
   const cookieStore = await cookies();
   const ssoToken = cookieStore.get(config.ssoCookieName)?.value;
-  if (ssoToken) {
+  // An existing sign-in counts only if the network rules still allow it here (docs/specs/continuous-network-check-SPEC.md); otherwise the
+  // sign-in form below is shown, where the same rules decide again.
+  if (ssoToken && (await sessionUsableHere(ssoToken, requestHeaders.get(REAL_IP_HEADER) ?? "", randomUUID()))) {
     redirect(safePostLoginNext(cookieStore.get(POST_LOGIN_NEXT_COOKIE)?.value) ?? appsUrl(tenantOverride));
   }
 

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { LoginForm } from "./LoginForm";
 import { SplitShell } from "../SplitShell";
 import { config } from "@/lib/config";
+import { sessionUsableHere, REAL_IP_HEADER } from "@/lib/networkCheck";
 import { completeAuthorization } from "@/lib/oidcClient";
 import { findTenantBySubdomain, resolveTenantSubdomain } from "@/lib/tenant";
 import { accessDenialReason, isAppAccessDenied, type AccessDenialReason } from "@/lib/errorCodes";
@@ -57,7 +58,7 @@ export default async function LoginPage({
   const ssoToken = (await cookies()).get(config.ssoCookieName)?.value;
   let ssoRedirect: string | null = null;
   let accessDenied: AccessDenialReason | null = null;
-  if (ssoToken) {
+  if (ssoToken && (await sessionUsableHere(ssoToken, requestHeaders.get(REAL_IP_HEADER) ?? "", correlationId))) {
     try {
       const completion = await completeAuthorization(
         { sessionToken: ssoToken, clientId, redirectUri, scope, state },

@@ -1,5 +1,6 @@
 import { config } from "./config";
 import { http } from "./http";
+import { lastTenantSubdomain } from "./lastTenant";
 import type { Branding } from "./branding";
 
 export interface Tenant {
@@ -18,18 +19,11 @@ export interface Tenant {
  * "duplication is the cost of independence" reasoning used across every
  * backend client pair in this platform).
  */
-// Last organization this browser signed in to. Only a non-secret hint, so the
-// sign-in page still knows which organization to use after a sign-out or an
-// automatic idle sign-out, when the URL no longer carries ?tenant=.
-const LAST_TENANT_KEY = "iam-admin-console:last-tenant";
+export { rememberTenantSubdomain } from "./lastTenant";
 
-export function rememberTenantSubdomain(subdomain: string): void {
-  try {
-    localStorage.setItem(LAST_TENANT_KEY, subdomain);
-  } catch {
-    // Storage unavailable (private mode, quota): the hint is optional.
-  }
-}
+// The console's own address is admin.<root domain>. That first label is the console, never an organization: reading it as one made
+// every sign-in without ?tenant= fail with "No organization was found" (found live at GRT, 2026-12-14).
+const CONSOLE_HOST_LABEL = "admin";
 
 export function resolveTenantSubdomain(hostname: string, tenantOverride: string | null): string | null {
   // The explicit override always wins. This console is served from one
@@ -46,13 +40,9 @@ export function resolveTenantSubdomain(hostname: string, tenantOverride: string 
   const suffix = `.${config.rootDomain}`;
   if (hostname.endsWith(suffix)) {
     const subdomain = hostname.slice(0, -suffix.length);
-    if (subdomain.length > 0) return subdomain;
+    if (subdomain.length > 0 && subdomain !== CONSOLE_HOST_LABEL) return subdomain;
   }
-  try {
-    return localStorage.getItem(LAST_TENANT_KEY);
-  } catch {
-    return null;
-  }
+  return lastTenantSubdomain();
 }
 
 export async function findTenantBySubdomain(subdomain: string): Promise<Tenant | null> {

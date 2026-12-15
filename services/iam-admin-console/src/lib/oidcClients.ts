@@ -7,6 +7,8 @@ export interface OidcClient {
   name: string;
   redirectUris: string[];
   launchUrl: string | null;
+  // Back-channel logout URL (docs/specs/sign-out-everywhere-SPEC.md); absent from older responses.
+  logoutUrl?: string | null;
   // Device-bound sign-in: only a session from an approved, compliant enrolled laptop may open this app.
   requireTrustedDevice?: boolean;
   allowPendingDevice?: boolean;

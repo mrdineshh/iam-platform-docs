@@ -47,6 +47,10 @@ class SamlSpEntity(
     @Column(name = "launch_url")
     var launchUrl: String? = null,
 
+    // SAML single logout URL, SOAP back-channel binding (docs/specs/sign-out-everywhere-SPEC.md). Null: the app cannot be signed out remotely.
+    @Column(name = "slo_url")
+    var logoutUrl: String? = null,
+
     // Device-bound sign-in: see OidcClientEntity.requireTrustedDevice.
     @Column(name = "require_trusted_device", nullable = false)
     var requireTrustedDevice: Boolean = false,

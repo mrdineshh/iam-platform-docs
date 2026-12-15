@@ -79,6 +79,12 @@ components:
       properties:
         sourceIp:
           type: string
+        checkDevice:
+          type: boolean
+          default: true
+          description: >-
+            False for the admin console and the login portal (docs/specs/continuous-network-check-SPEC.md): they re-check only the
+            session, the user and the network/location rules, not the laptop's approval state.
 
     EnforceResponse:
       type: object

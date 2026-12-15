@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { listUserSessions, revokeAllUserSessions, revokeUserSession, type SessionSummary } from "@/lib/sessions";
+import { listUserSessions, revokeAllUserSessions, revokeUserSession, type SessionSummary, type SignOutTarget } from "@/lib/sessions";
 import { loadSession } from "@/lib/session";
 import { UpstreamError } from "@/lib/http";
 import { Alert, PendingLabel, SkeletonRows } from "@/components/ui";
@@ -23,6 +23,7 @@ export function UserSessionsDialog({
   const [error, setError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [revokingAll, setRevokingAll] = useState(false);
+  const [results, setResults] = useState<SignOutTarget[] | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -63,7 +64,7 @@ export function UserSessionsDialog({
   async function handleRevokeAll() {
     const ok = await confirm({
       title: "Sign out everywhere?",
-      message: `${userLabel} will be signed out of every device and app right away and will need to sign in again.`,
+      message: `${userLabel} will be signed out of the platform, every app that supports remote sign-out, and Google Workspace. They will need to sign in again.`,
       confirmLabel: "Sign out everywhere",
       danger: true,
     });
@@ -71,7 +72,10 @@ export function UserSessionsDialog({
     setRevokingAll(true);
     try {
       const result = await revokeAllUserSessions(session.tenantId, userId, session.token);
-      toast.success(`Signed out of ${result.revoked} session${result.revoked === 1 ? "" : "s"}.`);
+      setResults(result.targets ?? null);
+      const failed = (result.targets ?? []).filter((t) => t.outcome === "FAILED").length;
+      if (failed > 0) toast.error(`Signed out of the platform. ${failed} app${failed === 1 ? "" : "s"} could not be signed out, see the list.`);
+      else toast.success("Signed out everywhere we could reach.");
       await load();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -98,6 +102,8 @@ export function UserSessionsDialog({
 
         {error && <Alert kind="error">{error}</Alert>}
 
+        {results && <SignOutResults targets={results} />}
+
         <div style={{ marginTop: 16 }}>
           {sessions === null ? (
             <SkeletonRows rows={2} />
@@ -120,6 +126,46 @@ export function UserSessionsDialog({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+const OUTCOME_LABEL: Record<SignOutTarget["outcome"], string> = {
+  SIGNED_OUT: "Signed out",
+  FAILED: "Failed",
+  NOT_SUPPORTED: "Not supported",
+  SKIPPED: "Skipped",
+};
+
+const OUTCOME_BADGE: Record<SignOutTarget["outcome"], string> = {
+  SIGNED_OUT: "badge--success",
+  FAILED: "badge--danger",
+  NOT_SUPPORTED: "badge--warning",
+  SKIPPED: "badge--neutral",
+};
+
+/** One line per place the person was signed out of (docs/specs/sign-out-everywhere-SPEC.md). */
+function SignOutResults({ targets }: { targets: SignOutTarget[] }) {
+  const unsupported = targets.some((t) => t.outcome === "NOT_SUPPORTED");
+  return (
+    <div className="card card--padded signout-results" style={{ marginTop: 16 }}>
+      <h4 className="card__title" style={{ margin: "0 0 8px" }}>
+        Sign-out result
+      </h4>
+      <ul className="signout-results__list">
+        {targets.map((t, i) => (
+          <li key={`${t.kind}-${t.name}-${i}`} className="signout-results__item">
+            <span className="signout-results__name">{t.name}</span>
+            <span className={`badge ${OUTCOME_BADGE[t.outcome] ?? "badge--neutral"}`}>{OUTCOME_LABEL[t.outcome] ?? t.outcome}</span>
+            {t.detail && <span className="signout-results__detail">{t.detail}</span>}
+          </li>
+        ))}
+      </ul>
+      {unsupported && (
+        <p className="field-hint" style={{ margin: "8px 0 0" }}>
+          "Not supported" apps have no logout URL set, so their own session stays until it expires. A super admin can add one on the Apps page.
+        </p>
+      )}
     </div>
   );
 }

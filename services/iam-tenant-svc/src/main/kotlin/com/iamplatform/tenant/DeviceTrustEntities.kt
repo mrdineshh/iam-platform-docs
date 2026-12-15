@@ -122,6 +122,8 @@ class DeviceHeartbeatEntity(
     @Column(name = "agent_version", nullable = false, length = 32) var agentVersion: String,
     @Column(name = "policy_version", nullable = false) var policyVersion: Int,
     @Column(name = "health_status", nullable = false, length = 16) var healthStatus: String,
+    // The last public IP of this laptop that got a conclusive answer from the network rule (docs/specs/device-network-check-SPEC.md).
+    @Column(name = "last_checked_ip", length = 64) var lastCheckedIp: String? = null,
 )
 
 @Entity

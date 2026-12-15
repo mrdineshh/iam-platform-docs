@@ -37,6 +37,7 @@ import java.util.UUID
 class DeviceController(
     private val deviceTrustService: DeviceTrustService,
     private val adminAccessGuard: AdminAccessGuard,
+    private val deviceNetworkEnforcer: DeviceNetworkEnforcer,
 ) {
     // Called server-to-server by iam-login-portal's /device-enroll route, using the browser's SSO
     // session -- the agent itself never holds a session token, only the transaction this returns.
@@ -195,9 +196,12 @@ class DeviceController(
         @Valid @RequestBody request: DeviceHeartbeatRequest,
         @RequestHeader("X-Device-Signature") signature: String,
         @RequestHeader("X-Device-Timestamp") timestamp: String,
+        httpRequest: HttpServletRequest,
     ): ResponseEntity<Void> {
         deviceTrustService.requireDeviceProof(tenantId, deviceId, parseTimestamp(timestamp), signature)
         deviceTrustService.heartbeat(tenantId, deviceId, request)
+        // The laptop's public IP is what the public proxy saw, never anything the agent says (docs/specs/device-network-check-SPEC.md).
+        deviceNetworkEnforcer.onHeartbeat(tenantId, deviceId, SessionNetworkInterceptor.clientIp(httpRequest.getHeader("X-Forwarded-For")))
         return ResponseEntity.noContent().build()
     }
 

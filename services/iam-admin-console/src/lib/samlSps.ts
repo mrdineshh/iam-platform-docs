@@ -8,6 +8,8 @@ export interface SamlSp {
   spEntityId: string;
   acsUrl: string;
   launchUrl: string | null;
+  // SAML single logout URL (docs/specs/sign-out-everywhere-SPEC.md); absent from older responses.
+  logoutUrl?: string | null;
   requireTrustedDevice?: boolean;
   allowPendingDevice?: boolean;
   createdAt: string;

@@ -263,3 +263,24 @@ the BRD at the time; BRD Section 5.5 (FR-5.1..5.13) is the source of truth.
   bypassing Caddy.** Confirmed: `http://<vm-ip>:8087/internal/login/enrollment` is processed directly while the same path through the proxy is refused. Recommended: allow
   only 80/443 (and reach Grafana through SSH or the proxy). Waiting for the owner's OK because it changes what is reachable.
 - **OQ-63 -- A platform-level super admin (across organizations) is not built.** Only a per-organization super admin exists.
+
+## Sign out everywhere (docs/specs/sign-out-everywhere-SPEC.md), raised 2026-12-08
+
+- **OQ-64 -- Google sign-out needs one more scope in each customer's Google domain-wide delegation:** `https://www.googleapis.com/auth/admin.directory.user.security`.
+  Until a customer adds it, the result line for Google says "failed" with that instruction; everything else still works.
+- **OQ-65 -- Apps without a logout URL keep their own session until it expires.** Most SaaS apps do not offer SAML back-channel (SOAP) logout; the console lists them as
+  "not supported". Only traffic through the PEP gateway can be cut mid-flight for those.
+- **OQ-66 -- `/internal/logout/user` on iam-oidcprovider-svc is refused by the proxy but reachable on the directly exposed port 8090 (see OQ-62).** Someone who knew a
+  user id could make the platform send logouts for that user. Closing the ports (OQ-62) removes this.
+
+## Laptop network check (docs/specs/device-network-check-SPEC.md), raised 2026-12-14
+
+- **OQ-67 -- Two networks that give out the same private address (for example 192.168.1.x at the office and at home) look identical to the agent, so its immediate report does
+  not fire; detection then falls back to the heartbeat interval (60 seconds since 2026-12-14).** Reading the default gateway on
+  Windows would close this; not built.
+- **OQ-68 -- Signing the user out also signs out their other devices.** A person working legitimately at the office on a second laptop must sign in again when their first
+  laptop moves to a refused network. A per-device scope would need per-device sessions in Google, which Google does not offer.
+- **OQ-70 -- The heartbeat is now every 60 seconds for every laptop (was 5 minutes).** Four times the heartbeat traffic and database writes per laptop; fine at today's scale (a handful of
+  laptops), to be revisited with a per-organization setting before hundreds of laptops. The agent's own limits are 30 seconds to 1 hour.
+- **OQ-69 -- A new agent release (version, signature with the OpenBao `agent-release` key, MSI) is needed for the immediate network report.** The platform side works with agents
+  already installed, at their normal heartbeat. Release is the owner's step (OpenBao token is not used by the assistant).

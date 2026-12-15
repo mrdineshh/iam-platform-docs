@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { loadSession } from "@/lib/session";
 import { Shell } from "@/components/Shell";
+import { loginPath } from "@/lib/lastTenant";
 
 /**
  * Like ProtectedRoute, but allows any authenticated session -- ADMIN or
@@ -14,6 +15,6 @@ import { Shell } from "@/components/Shell";
  */
 export function SessionRoute({ children }: { children: ReactNode }) {
   const session = loadSession();
-  if (!session) return <Navigate to="/login" replace />;
+  if (!session) return <Navigate to={loginPath()} replace />;
   return <Shell>{children}</Shell>;
 }

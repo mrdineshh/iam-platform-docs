@@ -34,6 +34,7 @@ class OidcService(
     private val tokenService: TokenService,
     private val auditPublisher: AuditPublisher,
     private val properties: OidcProperties,
+    private val appSignInTracker: AppSignInTracker,
 ) {
 
     fun validateAuthorizationRequest(clientId: UUID, redirectUri: String, responseType: String): RemoteOidcClient {
@@ -123,6 +124,13 @@ class OidcService(
                 sessionToken = sessionToken,
             ),
         )
+
+        // Remembered for "sign out everywhere" (docs/specs/sign-out-everywhere-SPEC.md). Never blocks the sign-in.
+        try {
+            appSignInTracker.record(session.userId, AppSignIn("OIDC", clientId, client.tenantId))
+        } catch (ex: Exception) {
+            // Valkey trouble only means this app would not get a logout later.
+        }
 
         return redirectUri + (if (redirectUri.contains("?")) "&" else "?") + "code=$code&state=${encode(state)}"
     }

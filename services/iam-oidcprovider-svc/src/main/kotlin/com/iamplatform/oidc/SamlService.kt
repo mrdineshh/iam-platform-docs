@@ -37,6 +37,7 @@ class SamlService(
     private val auditPublisher: AuditPublisher,
     private val oidcProperties: OidcProperties,
     private val samlProperties: SamlProperties,
+    private val appSignInTracker: AppSignInTracker,
 ) {
     private val idpEntityId: String get() = "${oidcProperties.issuer}/saml/metadata"
     private val ssoUrl: String get() = "${oidcProperties.issuer}/saml/sso"
@@ -118,6 +119,7 @@ class SamlService(
         }
 
         val signing = signingKeyProvider.get()
+        val assertionId = "_${java.util.UUID.randomUUID()}"
         val responseXml = SamlResponseBuilder.buildSignedResponseXml(
             SamlAssertionRequest(
                 idpEntityId = idpEntityId,
@@ -126,6 +128,7 @@ class SamlService(
                 inResponseTo = pending.inResponseTo,
                 subjectEmail = user.email,
                 assertionTtlSeconds = samlProperties.assertionTtl.seconds,
+                assertionId = assertionId,
             ),
             signing.privateKey,
             signing.certificate,
@@ -142,6 +145,16 @@ class SamlService(
                 reason = "spEntityId=${pending.spEntityId}",
             ),
         )
+
+        // Remembered for "sign out everywhere" (docs/specs/sign-out-everywhere-SPEC.md): the SessionIndex and NameID a LogoutRequest must name.
+        try {
+            appSignInTracker.record(
+                session.userId,
+                AppSignIn("SAML", pending.samlSpId, pending.tenantId, pending.spEntityId, user.email, assertionId),
+            )
+        } catch (ex: Exception) {
+            // Valkey trouble only means this app would not get a logout later.
+        }
 
         val base64 = java.util.Base64.getEncoder().encodeToString(responseXml.toByteArray(Charsets.UTF_8))
         return SamlCompletion(pending.acsUrl, base64, pending.relayState)
