@@ -218,7 +218,7 @@ select:focus-visible {
   gap: 16px 20px;
 }
 
-.form-grid .login-form__field input,
+.form-grid .login-form__field input:not([type="checkbox"]),
 .form-grid .login-form__field select {
   width: 100%;
 }
@@ -1076,7 +1076,7 @@ code {
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
 }
 
-.login-split .login-form__field input {
+.login-split .login-form__field input:not([type="checkbox"]) {
   background: rgba(255, 255, 255, 0.05);
 }
 

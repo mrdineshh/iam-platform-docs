@@ -424,10 +424,10 @@ a {
   font-weight: 500;
 }
 
-.login-form__field input,
-.inline-form input,
+.login-form__field input:not([type="checkbox"]),
+.inline-form input:not([type="checkbox"]),
 select,
-.setup-form input {
+.setup-form input:not([type="checkbox"]) {
   padding: 10px 12px;
   border: 1px solid var(--iam-border);
   border-radius: 8px;
@@ -623,7 +623,7 @@ button:disabled {
   flex-wrap: wrap;
 }
 
-.inline-form input {
+.inline-form input:not([type="checkbox"]) {
   flex: 1;
   min-width: 200px;
 }

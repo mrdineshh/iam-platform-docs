@@ -1082,3 +1082,119 @@ h1 {
     transition: none;
   }
 }
+
+/* ---------- Finishing layer: styled tick boxes and softer motion ---------- */
+
+:root {
+  --iam-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.checkbox-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.88rem;
+  color: var(--iam-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  position: relative;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid color-mix(in srgb, var(--iam-text-muted) 55%, transparent);
+  border-radius: 6px;
+  background: var(--iam-surface);
+  cursor: pointer;
+  transition: background 0.18s var(--iam-ease), border-color 0.18s var(--iam-ease), box-shadow 0.18s var(--iam-ease),
+    transform 0.12s var(--iam-ease);
+}
+
+input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 2.5px;
+  width: 5px;
+  height: 10px;
+  border: solid var(--iam-on-primary, #fff);
+  border-width: 0 2.2px 2.2px 0;
+  transform: rotate(45deg) scale(0);
+  transition: transform 0.2s var(--iam-ease);
+}
+
+input[type="checkbox"]:hover {
+  border-color: var(--iam-primary);
+  box-shadow: 0 0 0 4px var(--iam-primary-tint);
+}
+
+input[type="checkbox"]:active {
+  transform: scale(0.9);
+}
+
+input[type="checkbox"]:checked {
+  border-color: transparent;
+  background: var(--iam-primary);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--iam-primary) 35%, transparent);
+}
+
+input[type="checkbox"]:checked::after {
+  transform: rotate(45deg) scale(1);
+}
+
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--iam-primary);
+  outline-offset: 2px;
+}
+
+.login-form__field input {
+  transition: border-color 0.18s var(--iam-ease), box-shadow 0.18s var(--iam-ease);
+}
+
+.login-form__field input:focus {
+  box-shadow: 0 0 0 4px var(--iam-primary-tint);
+}
+
+.login-form__buttons button {
+  transition: background-color 0.18s var(--iam-ease), box-shadow 0.18s var(--iam-ease), transform 0.12s var(--iam-ease),
+    opacity 0.18s;
+}
+
+.login-form__buttons button:hover:not(:disabled) {
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--iam-primary) 28%, transparent);
+}
+
+.login-form__buttons button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+  box-shadow: none;
+}
+
+.login-form__buttons .login-form__button--secondary:hover:not(:disabled),
+.login-form__buttons .login-form__button--back:hover:not(:disabled) {
+  box-shadow: none;
+}
+
+.login-form {
+  animation: iam-fade-in 0.35s var(--iam-ease) backwards;
+}
+
+.app-tile {
+  transition: box-shadow 0.22s var(--iam-ease), transform 0.22s var(--iam-ease), border-color 0.22s var(--iam-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"],
+  input[type="checkbox"]::after,
+  .login-form__buttons button,
+  .app-tile {
+    transition: none;
+  }
+  .login-form {
+    animation: none;
+  }
+}
