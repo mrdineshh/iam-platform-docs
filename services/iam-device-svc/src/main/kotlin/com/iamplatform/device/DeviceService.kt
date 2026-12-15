@@ -12,6 +12,7 @@ import com.iamplatform.servicekit.audit.AuditPublisher
 import com.iamplatform.servicekit.audit.AuditResult
 import com.iamplatform.servicekit.correlation.CorrelationId
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.time.Instant
@@ -214,6 +215,10 @@ class DeviceService(
      * time they sign in -- the same flow as a first-time setup. Idempotent: a user with no device at
      * all is not an error.
      */
+    // Must run in a transaction: a derived delete query (deleteBy...) is refused by JPA ("No EntityManager with actual transaction available
+    // ... cannot reliably process 'remove' call") when called outside one. Found live 2026-12-15: the admin console's "Reset 2FA" answered
+    // "temporarily unavailable" for every user until this was added. The unit tests mock the repository, so see DeviceServiceTransactionTest.
+    @Transactional
     fun resetDevice(tenantId: UUID, userId: UUID) {
         repository.deleteByTenantIdAndUserId(tenantId, userId)
     }
